@@ -1,0 +1,6 @@
+{
+  "appId": "com.carwash.app",
+  "appName": "Khalid & Co Car Spa",
+  "webDir": "dist",
+  "bundledWebRuntime": false
+}
