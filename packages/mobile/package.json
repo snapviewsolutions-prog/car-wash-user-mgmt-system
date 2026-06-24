@@ -1,0 +1,32 @@
+{
+  "name": "@carwash/mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "React Native (Expo) mobile app for the Car Wash Management Platform",
+  "main": "src/AppShell.tsx",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "typecheck": "tsc --noEmit",
+    "test": "jest --passWithNoTests"
+  },
+  "dependencies": {
+    "@carwash/design-tokens": "*",
+    "@carwash/shared": "*",
+    "bull": "^0.7.2",
+    "expo": "~56.0.4",
+    "expo-build-properties": "~56.0.14",
+    "expo-camera": "~56.0.7",
+    "expo-crypto": "~56.0.3",
+    "expo-local-authentication": "~56.0.4",
+    "expo-secure-store": "~56.0.4",
+    "react": "19.2.3",
+    "react-native": "0.85.3",
+    "uuid": "14.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "~19.2.10",
+    "typescript": "~6.0.3"
+  }
+}

@@ -1,0 +1,35 @@
+aws cognito-idp create-user-pool --cli-input-json file://D:\Github\carwashapp\docs\create-user-pool.json
+
+$USER_POOL_ID="eu-north-1_mPhFiVbaN"\\
+$username    = 'sreeragamsr@gmail.com'   # must match Username attribute configured on the pool
+$email = 'sreeragamsr@gmail.com'
+$tenant_id  = '*'
+$department = 'operations'
+$roles = 'admin'
+
+			
+aws cognito-idp admin-create-user `
+  --user-pool-id $USER_POOL_ID `
+  --username $username `
+  --user-attributes `
+    Name=email,Value=snapview@example.com `
+    Name=email_verified,Value=true `
+    Name=custom:tenant_id,Value=$tenant_id `
+    Name=custom:department,Value=$department `
+    Name=custom:roles,Value=$roles `
+  --temporary-password "TempPass@123"
+
+aws cognito-idp admin-set-user-password `
+  --user-pool-id $USER_POOL_ID `
+  --username $username `
+  --password "SnapView@123" `
+  --permanent
+
+
+aws cognito-idp admin-update-user-attributes `
+  --user-pool-id $USER_POOL_ID `
+  --username $username `
+  --user-attributes `
+    Name=custom:department,Value=finance `
+    Name=custom:tenant_id,Value=acct-001 `
+    Name=custom:roles,Value=read-write

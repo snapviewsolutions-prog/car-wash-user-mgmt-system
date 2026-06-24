@@ -1,0 +1,46 @@
+{
+  "PoolName": "car-wash-user-pool",
+  "Policies": {
+    "PasswordPolicy": {
+      "MinimumLength": 12,
+      "RequireUppercase": true,
+      "RequireLowercase": true,
+      "RequireNumbers": true,
+      "RequireSymbols": true
+    }
+  },
+  "AutoVerifiedAttributes": ["email"],
+  "AliasAttributes": ["email"],
+  "Schema": [
+    {
+      "Name": "department",
+      "AttributeDataType": "String",
+      "DeveloperOnlyAttribute": false,
+      "Mutable": true,
+      "StringAttributeConstraints": {
+        "MinLength": "1",
+        "MaxLength": "64"
+      }
+    },
+    {
+      "Name": "tenant_id",
+      "AttributeDataType": "String",
+      "DeveloperOnlyAttribute": false,
+      "Mutable": true,
+      "StringAttributeConstraints": {
+        "MinLength": "1",
+        "MaxLength": "64"
+      }
+    },
+    {
+      "Name": "roles",
+      "AttributeDataType": "String",
+      "DeveloperOnlyAttribute": false,
+      "Mutable": true,
+      "StringAttributeConstraints": {
+        "MinLength": "1",
+        "MaxLength": "256"
+      }
+    }
+  ]
+}

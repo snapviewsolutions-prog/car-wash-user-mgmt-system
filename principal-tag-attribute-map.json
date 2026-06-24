@@ -1,0 +1,10 @@
+{
+  "IdentityPoolId": "us-east-1:REPLACE-WITH-IDENTITY-POOL-GUID",
+  "IdentityProviderName": "cognito-idp.us-east-1.amazonaws.com/us-east-1_REPLACE_POOL_ID:REPLACE_APP_CLIENT_ID",
+  "UseDefaults": false,
+  "PrincipalTags": {
+    "department": "custom:department",
+    "tenant_id": "custom:tenant_id",
+    "roles": "custom:roles"
+  }
+}

@@ -1,0 +1,33 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: carwash
+      POSTGRES_PASSWORD: carwash_dev
+      POSTGRES_DB: carwash
+    ports:
+      - "5433:5432"
+    volumes:
+      - carwash_pg:/var/lib/postgresql/data
+      - ../../apps/api_server/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U carwash -d carwash"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - carwash_minio:/data
+
+volumes:
+  carwash_pg:
+  carwash_minio:

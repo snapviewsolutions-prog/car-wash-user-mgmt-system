@@ -1,0 +1,18 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "carwash-discovery"
+resolve_s3 = true
+s3_prefix = "carwash-discovery"
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "StageName=\"prod\" CorsAllowOrigin=\"*\""
+confirm_changeset = true
+disable_rollback = true
+image_repositories = []
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.global.parameters]
+region = "eu-north-1"

@@ -1,0 +1,34 @@
+# Production stack on EC2: API bound to localhost + optional Cloudflare Tunnel (no ALB).
+# Paths on host: /opt/carwash/
+#   .env              — API secrets (not in git)
+#   cloudflared.env   — TUNNEL_TOKEN=... (optional until tunnel configured)
+
+services:
+  api:
+    image: ${CARWASH_API_IMAGE:?set CARWASH_API_IMAGE}
+    container_name: carwash-api
+    restart: unless-stopped
+    env_file:
+      - ${CARWASH_ENV_FILE:-/opt/carwash/.env}
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: carwash-cloudflared
+    restart: unless-stopped
+    profiles:
+      - tunnel
+    command: tunnel --no-autoupdate run
+    env_file:
+      - ${CARWASH_CLOUDFLARED_ENV_FILE:-/opt/carwash/cloudflared.env}
+    depends_on:
+      api:
+        condition: service_healthy
+    network_mode: host

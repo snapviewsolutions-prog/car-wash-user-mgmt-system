@@ -1,0 +1,17 @@
+{
+  "version": "2.0",
+  "routeKey": "POST /resolve",
+  "rawPath": "/resolve",
+  "rawQueryString": "",
+  "headers": {
+    "content-type": "application/json"
+  },
+  "requestContext": {
+    "http": {
+      "method": "POST",
+      "path": "/resolve"
+    }
+  },
+  "body": "{\"tenantCode\":\"KHALID-CO-01\"}",
+  "isBase64Encoded": false
+}

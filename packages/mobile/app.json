@@ -1,0 +1,46 @@
+{
+  "expo": {
+    "name": "Car Wash Outlet",
+    "slug": "carwash-mobile",
+    "version": "1.0.0",
+    "scheme": "carwash",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "resizeMode": "contain",
+      "backgroundColor": "#000000"
+    },
+    "android": {
+      "package": "com.anonymous.carwashmobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#000000"
+      },
+      "statusBar": {
+        "barStyle": "light-content",
+        "backgroundColor": "#000000"
+      }
+    },
+    "plugins": [
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow Car Wash Outlet to use Face ID to unlock tenant configuration."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "newArchEnabled": true,
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "replace-with-eas-project-id"
+      }
+    }
+  }
+}

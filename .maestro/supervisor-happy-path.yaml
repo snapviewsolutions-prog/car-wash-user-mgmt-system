@@ -1,0 +1,10 @@
+# P10.2 — synthetic E2E skeleton (run: maestro test .maestro/supervisor-happy-path.yaml)
+# Requires release/preview APK installed and EXPO_PUBLIC_SKIP_INSTALL=1 dev build optional.
+
+appId: com.anonymous.carwashmobile
+---
+- launchApp
+- assertVisible: "UNLOCK APP"
+- tapOn: "UNLOCK APP"
+- assertVisible:
+    text: ".*QUEUE.*"

@@ -1,0 +1,19 @@
+{
+  "name": "@carwash/ai-service",
+  "version": "1.0.0",
+  "description": "Deprecated — AI jobs run in-process in @carwash/api",
+  "main": "dist/worker.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "ts-node-dev --respawn --transpile-only src/worker.ts",
+    "start": "node dist/worker.js",
+    "typecheck": "tsc --noEmit",
+    "test": "jest --passWithNoTests"
+  },
+  "dependencies": {
+    "@carwash/shared": "*"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5"
+  }
+}

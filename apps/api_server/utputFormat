@@ -1,0 +1,10 @@
+HTTP/1.1 401 Unauthorized
+x-powered-by: Dart with package:shelf
+date: Sun, 21 Jun 2026 13:19:51 GMT
+content-length: 34
+x-frame-options: SAMEORIGIN
+content-type: application/json
+x-xss-protection: 1; mode=block
+x-content-type-options: nosniff
+
+{"error":"Authorization required"}

@@ -1,0 +1,11 @@
+{
+  "tenantCode": "KHALID-CO-01",
+  "tenantId": "tenant-khalid-01",
+  "apiBaseUrl": "https://YOUR_API_ID.execute-api.YOUR_REGION.amazonaws.com/prod",
+  "cognitoUserPoolId": "us-east-1_abcdef",
+  "cognitoClientId": "12345678901234567890",
+  "cognitoRegion": "us-east-1",
+  "status": "ACTIVE",
+  "analyzePlateEnabled": false,
+  "analyzeBodyEnabled": false
+}

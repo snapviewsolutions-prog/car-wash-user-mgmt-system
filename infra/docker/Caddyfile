@@ -1,0 +1,15 @@
+# TLS reverse proxy for the Dart API (optional `tls` compose profile).
+# Set API_DOMAIN and API_EMAIL in infra/docker/.env before enabling the profile.
+
+{$API_DOMAIN:localhost} {
+	email {$API_EMAIL:admin@example.com}
+
+	@health path /health
+	handle @health {
+		reverse_proxy api_server:8080
+	}
+
+	handle / {
+		reverse_proxy api_server:8080
+	}
+}

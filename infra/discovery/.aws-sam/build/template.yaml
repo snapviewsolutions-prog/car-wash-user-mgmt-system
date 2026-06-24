@@ -1,0 +1,99 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: "Car Wash Platform \u2014 serverless tenant discovery (Option 2)"
+Globals:
+  Function:
+    Timeout: 10
+    Runtime: nodejs20.x
+    Architectures:
+    - x86_64
+Parameters:
+  StageName:
+    Type: String
+    Default: prod
+  CorsAllowOrigin:
+    Type: String
+    Default: '*'
+Resources:
+  TenantRegistryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName:
+        Fn::Sub: TenantRegistry-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeName: tenantCode
+        AttributeType: S
+      KeySchema:
+      - AttributeName: tenantCode
+        KeyType: HASH
+  DiscoveryHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName:
+        Ref: StageName
+      CorsConfiguration:
+        AllowOrigins:
+        - Ref: CorsAllowOrigin
+        AllowMethods:
+        - POST
+        - OPTIONS
+        AllowHeaders:
+        - Content-Type
+        MaxAge: 600
+  ResolveTenantFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: resolveTenant-${StageName}
+      Handler: index.handler
+      CodeUri: ResolveTenantFunction
+      Description: Resolves tenantCode to API + Cognito config
+      Environment:
+        Variables:
+          TABLE_NAME:
+            Ref: TenantRegistryTable
+          CORS_ALLOW_ORIGIN:
+            Ref: CorsAllowOrigin
+          NODE_OPTIONS: ' --enable-source-maps'
+      Policies:
+      - DynamoDBReadPolicy:
+          TableName:
+            Ref: TenantRegistryTable
+      Events:
+        ResolvePost:
+          Type: HttpApi
+          Properties:
+            ApiId:
+              Ref: DiscoveryHttpApi
+            Path: /resolve
+            Method: POST
+        ResolveOptions:
+          Type: HttpApi
+          Properties:
+            ApiId:
+              Ref: DiscoveryHttpApi
+            Path: /resolve
+            Method: OPTIONS
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints:
+        - index.ts
+        Minify: true
+        Sourcemap: true
+        Target: es2022
+      SamResourceId: ResolveTenantFunction
+Outputs:
+  DiscoveryApiUrl:
+    Description: Base URL for discovery HTTP API (append /resolve)
+    Value:
+      Fn::Sub: https://${DiscoveryHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}
+  ResolveEndpoint:
+    Description: Full POST /resolve URL
+    Value:
+      Fn::Sub: https://${DiscoveryHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}/resolve
+  TenantRegistryTableName:
+    Description: DynamoDB table name
+    Value:
+      Ref: TenantRegistryTable

@@ -1,0 +1,26 @@
+version: "1"
+rules:
+  - code: FULL_BODY_POLISH
+    label: Full body polish
+    priority: medium
+    when:
+      scratchSeverity: moderate
+    rationale: Moderate surface scratches benefit from compound polish before sealant.
+  - code: SPOT_TOUCHUP
+    label: Spot touch-up paint
+    priority: high
+    when:
+      scratchSeverity: severe
+    rationale: Deep scratches exposing primer require localized touch-up.
+  - code: CERAMIC_COAT
+    label: Ceramic coating
+    priority: low
+    when:
+      scratchSeverity: none
+    rationale: No visible damage — recommend protective ceramic layer post-wash.
+  - code: INTERIOR_DETAIL
+    label: Interior detail
+    priority: low
+    when:
+      interiorClutter: true
+    rationale: Interior items noted — offer add-on detail package.

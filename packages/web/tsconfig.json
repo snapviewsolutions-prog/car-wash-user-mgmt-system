@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "noEmit": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@carwash/shared": ["../shared/src/index.ts"],
+      "@carwash/shared/*": ["../shared/src/*"]
+    },
+    "outDir": "dist"
+  },
+  "include": ["src/**/*", "vite.config.ts"]
+}

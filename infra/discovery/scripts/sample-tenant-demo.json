@@ -1,0 +1,11 @@
+{
+  "tenantCode": "DEMO",
+  "tenantId": "tenant-demo",
+  "apiBaseUrl": "http://10.0.2.2:3000",
+  "cognitoUserPoolId": "",
+  "cognitoClientId": "",
+  "cognitoRegion": "us-east-1",
+  "status": "ACTIVE",
+  "analyzePlateEnabled": false,
+  "analyzeBodyEnabled": false
+}

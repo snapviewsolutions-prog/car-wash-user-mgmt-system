@@ -1,0 +1,12 @@
+aws_region     = "eu-north-1"
+name_prefix    = "carwash-prod"
+s3_bucket_name = "sv-cw-00000001"
+
+# Optional SSH (otherwise use SSM only)
+# ssh_key_name     = "my-key"
+# admin_ssh_cidr   = "203.0.113.10/32"
+
+# enable_elastic_ip = true
+
+# Optional override (default: <name_prefix>/prod/api, e.g. sv-khalid-co-cw/prod/api)
+# api_secret_name = "sv-khalid-co-cw/prod/api"
