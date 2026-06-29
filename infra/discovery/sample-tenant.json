@@ -1,0 +1,11 @@
+{
+  "enterpriseId": { "S": "KhalidCoCarwash" },
+  "name": { "S": "Khalide & Co" },
+  "apiBaseUrl": { "S": "https://3kvnss9ih3.execute-api.ap-south-2.amazonaws.com/prod" },
+  "awsAccountId": { "S": "617913282377" },
+  "themePreset": { "S": "golden_premium" },
+  "subscriptionPlan": { "S": "trial" },
+  "subscriptionStatus": { "S": "active" },
+  "subscriptionExpiresAt": { "S": "2026-07-31T00:00:00.000Z" },
+  "installCodeHash": { "S": "$2b$10$bPP/rl4ArpDrFiMlxuLBr.8zoapS30YkXSOuydH2meXiLmscntlRO" }
+}

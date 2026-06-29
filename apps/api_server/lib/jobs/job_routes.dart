@@ -87,6 +87,7 @@ Router createJobRouter({
           final jobType = body['jobType'] as String?;
           final deliveryDeadlineTime = body['deliveryDeadlineTime'] as String?;
           final requestedDeliveryAt = body['requestedDeliveryAt'] as String?;
+          final insertAfterJobId = body['insertAfterJobId'] as String?;
 
           if (vehicleId == null || vehicleId.isEmpty) {
             return jsonResponse(400, {'error': 'vehicleId is required'});
@@ -108,6 +109,7 @@ Router createJobRouter({
             jobType: jobType,
             deliveryDeadlineTime: deliveryDeadlineTime,
             requestedDeliveryAtIso: requestedDeliveryAt,
+            insertAfterJobId: insertAfterJobId,
           );
 
           return jsonResponse(201, job);

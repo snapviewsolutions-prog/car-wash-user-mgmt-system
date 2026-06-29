@@ -38,6 +38,7 @@ dependencies:
   go_router: ^17.3.0
   dio: ^5.9.2
   flutter_secure_storage: ^10.3.1
+  shared_preferences: ^2.5.3
   local_auth: ^3.0.1
   url_launcher: ^6.3.2
   intl: ^0.20.2
@@ -47,6 +48,10 @@ dependencies:
   disk_space_2: ^1.0.12
   crypto: ^3.0.6
   flutter_image_compress: ^2.4.0
+  flutter_slidable: ^4.0.3
+  fl_chart: ^0.70.2
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^7.0.1
 
 dev_dependencies:
   flutter_test:
@@ -60,8 +65,16 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
   http_mock_adapter: ^0.6.1
   mocktail: ^1.0.5
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: assets/images/app_icon.png
+  adaptive_icon_background: "#000000"
+  adaptive_icon_foreground: assets/images/app_icon.png
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

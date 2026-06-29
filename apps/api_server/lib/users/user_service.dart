@@ -27,6 +27,7 @@ class UserService {
         SELECT user_id, enterprise_id, email, display_name, password_hash, role, center_id, is_active
         FROM users
         WHERE enterprise_id = @enterpriseId
+          AND is_active = TRUE
         ORDER BY display_name
       '''),
       parameters: {'enterpriseId': auth.enterpriseId},

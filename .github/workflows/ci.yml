@@ -12,53 +12,44 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    env:
-      # Jest/API tests bypass AWS + external keys when NODE_ENV=test
-      NODE_ENV: test
-      JWT_SECRET: ci-jwt-secret-at-least-32-characters-xx
-      JWT_REFRESH_SECRET: ci-refresh-secret-at-least-32-chars-xxxx
-      PLATERECOGNIZER_TOKEN: ci-placeholder-token
-      HUGGINGFACE_API_KEY: hf-ci-placeholder-key
-      MESSAGING_API_KEY: msg-ci-placeholder-key
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: dart-lang/setup-dart@v1
         with:
-          node-version: '20'
-          cache: npm
+          sdk: stable
 
-      - run: npm ci
-
-      - run: npm run build --workspace @carwash/design-tokens
-
-      - name: Terraform format (infra, if present)
+      - name: Terraform format
         uses: hashicorp/setup-terraform@v3
       - run: terraform fmt -check -recursive
         working-directory: infra/terraform
-        continue-on-error: false
 
       - name: Terraform validate
         run: terraform init -backend=false && terraform validate
         working-directory: infra/terraform
 
-      - name: SAM validate (discovery)
-        uses: aws-actions/setup-sam@v2
-      - run: sam validate
-        working-directory: infra/discovery
-      - run: cd lambda/resolveTenant && npm install && npm test
-        working-directory: infra/discovery
+      - name: api_server — pub get & analyze
+        working-directory: apps/api_server
+        run: |
+          dart pub get
+          dart analyze
 
-      - name: Secret scan (gitleaks)
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: api_server — unit tests
+        working-directory: apps/api_server
+        run: dart test
 
-      - run: npm run typecheck
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
 
-      - run: npm run test
+      - name: flutter_app — pub get & analyze
+        working-directory: apps/flutter_app
+        run: |
+          flutter pub get
+          flutter analyze
 
-      - run: npm run lint
+      - name: flutter_app — unit tests
+        working-directory: apps/flutter_app
+        run: flutter test

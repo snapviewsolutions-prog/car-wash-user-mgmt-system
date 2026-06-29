@@ -1,0 +1,14 @@
+{
+  "name": "carwash-serverless",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Per-client serverless tenant API",
+  "workspaces": [
+    "functions/api",
+    "functions/purge",
+    "functions/analytics-export"
+  ],
+  "scripts": {
+    "test": "npm test --workspaces --if-present"
+  }
+}

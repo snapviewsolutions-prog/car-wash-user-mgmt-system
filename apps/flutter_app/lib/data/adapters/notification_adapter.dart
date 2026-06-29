@@ -1,3 +1,3 @@
 abstract class NotificationAdapter {
-  Future<void> sendWhatsApp({required String message});
+  Future<void> sendWhatsApp({required String message, String? phone});
 }

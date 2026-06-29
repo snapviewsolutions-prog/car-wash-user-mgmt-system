@@ -7,8 +7,8 @@ import 'package:postgres/postgres.dart';
 
 /// Seeds a vehicle with job images for retention-purge testing.
 ///
-/// Creates:
-/// - 3 images dated 10 days ago (outside the 7-day window; should not be purged)
+/// Creates on the latest job:
+/// - 3 images dated 10 days ago (outside the 7-day window; purged)
 /// - 7 images dated 2 days ago (inside the window; 70 MB total → 2 oldest purged)
 Future<void> main(List<String> args) async {
   Env.load();
@@ -112,7 +112,7 @@ Future<void> main(List<String> args) async {
     stdout.writeln('  job_id=$jobId');
     stdout.writeln('  registration=$registrationNumber');
     stdout.writeln('');
-    stdout.writeln('Old images (10 days ago, outside 7-day window):');
+    stdout.writeln('Expired images (10 days ago, outside 7-day window):');
 
     for (var i = 0; i < 3; i++) {
       await insertImage(
@@ -141,7 +141,8 @@ Future<void> main(List<String> args) async {
     stdout.writeln('  dart run bin/retention_purge.dart');
     stdout.writeln('');
     stdout.writeln(
-      'Expected: 2 oldest recent images purged; 3 old images left untouched.',
+      'Expected: 3 expired images + 2 oldest recent images purged (5 total); '
+      '5 recent images remain (50 MB).',
     );
   } catch (error, stackTrace) {
     stderr.writeln('Seed failed: $error');

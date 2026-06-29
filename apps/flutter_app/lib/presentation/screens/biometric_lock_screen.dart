@@ -12,28 +12,65 @@ class BiometricLockScreen extends ConsumerStatefulWidget {
   ConsumerState<BiometricLockScreen> createState() => _BiometricLockScreenState();
 }
 
-class _BiometricLockScreenState extends ConsumerState<BiometricLockScreen> {
+class _BiometricLockScreenState extends ConsumerState<BiometricLockScreen>
+    with WidgetsBindingObserver {
   bool _unlocking = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _unlock());
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scheduleUnlock());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _scheduleUnlock();
+    }
+  }
+
+  void _scheduleUnlock() {
+    if (_unlocking) {
+      return;
+    }
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    if (ref.read(sessionControllerProvider).status != SessionStatus.needsBiometric) {
+      return;
+    }
+    _unlock();
   }
 
   Future<void> _unlock() async {
+    if (_unlocking) {
+      return;
+    }
     setState(() {
       _unlocking = true;
       _error = null;
     });
-    final success = await ref.read(sessionControllerProvider.notifier).unlockWithBiometric();
-    if (!mounted) {
-      return;
-    }
-    setState(() => _unlocking = false);
-    if (!success) {
-      setState(() => _error = 'Biometric authentication required to continue.');
+    try {
+      final success =
+          await ref.read(sessionControllerProvider.notifier).unlockWithBiometric();
+      if (!mounted) {
+        return;
+      }
+      if (!success) {
+        setState(() => _error = 'Biometric authentication required to continue.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _unlocking = false);
+      }
     }
   }
 

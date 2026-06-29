@@ -1,3 +1,13 @@
+# Local dev: Postgres + MinIO (+ optional API in Docker).
+# No AWS credentials required.
+#
+#   cd infra/docker
+#   docker compose -f docker-compose.dev.yml up -d
+#
+# Then either:
+#   A) API on host:  cd apps/api_server && dart run bin/server.dart
+#   B) API in Docker: docker compose -f docker-compose.dev.yml --profile api up -d
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -27,6 +37,29 @@ services:
       - "9001:9001"
     volumes:
       - carwash_minio:/data
+
+  api_server:
+    profiles: [api]
+    build:
+      context: ../../apps/api_server
+      dockerfile: Dockerfile.dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    environment:
+      PORT: "8080"
+      DATABASE_URL: postgresql://carwash:carwash_dev@postgres:5432/carwash
+      JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-me}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-refresh-secret}
+      STORAGE_BACKEND: local
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
+      S3_BUCKET: carwash-images
+    ports:
+      - "8080:8080"
 
 volumes:
   carwash_pg:

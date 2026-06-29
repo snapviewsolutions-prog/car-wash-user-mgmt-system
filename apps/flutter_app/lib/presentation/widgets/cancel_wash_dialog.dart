@@ -1,9 +1,5 @@
 import 'package:flutter/material.dart';
 
-class CancelWashMarker {
-  const CancelWashMarker();
-}
-
 Future<bool> confirmCancelWash(
   BuildContext context, {
   required String plateLabel,

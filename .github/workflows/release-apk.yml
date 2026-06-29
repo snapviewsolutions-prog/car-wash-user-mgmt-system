@@ -3,9 +3,10 @@ name: Release APK
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Release tag e.g. v1.0.0'
+      api_base_url:
+        description: 'Install-time API URL baked as dart-define (use discovery later)'
         required: true
+        default: 'https://api.example.com'
 
 jobs:
   build:
@@ -13,23 +14,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: subosito/flutter-action@v2
         with:
-          node-version: '20'
-          cache: npm
+          channel: stable
 
-      - run: npm ci
-      - run: npm run build --workspace @carwash/design-tokens
-
-      - name: EAS Build (requires EXPO_TOKEN secret)
-        working-directory: packages/mobile
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          EXPO_PUBLIC_API_URL: ${{ vars.STAGING_API_URL }}
+      - name: Build release APK
+        working-directory: apps/flutter_app
         run: |
-          npx eas-cli build --platform android --profile production --non-interactive --no-wait || \
-            echo "Configure EXPO_TOKEN and eas project; see docs/DELIVERABLES.md"
+          flutter pub get
+          flutter build apk --release --dart-define=API_BASE_URL=${{ inputs.api_base_url }}
 
-      - name: Checksum placeholder
-        run: |
-          echo "${{ inputs.version }} build triggered — attach APK + .sha256 from EAS artifacts to release."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-release-apk
+          path: apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk

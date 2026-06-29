@@ -12,6 +12,7 @@
 
 Operational detail (exact AWS account topology) is deployment-specific — record account IDs and role ARNs in your internal wiki when accounts are allocated.
 
+
 ## Secret storage
 
 - **Use AWS Secrets Manager or SSM Parameter Store** (`SecureString`) for JWT signing material, RDS credentials, third-party API tokens, Firebase keys, WhatsApp/Twilio credentials, and Android release keystore payloads.
@@ -19,16 +20,15 @@ Operational detail (exact AWS account topology) is deployment-specific — recor
 
 ## APK / mobile surface
 
-Configurable at build time (EAS env or `.env.production.local` gated from git):
+Configurable at **build time** via Flutter `--dart-define` (see `scripts/flutter-build-release-apk.ps1`):
 
-| Variable                         | Sensitive? |
-|----------------------------------|-----------|
-| `EXPO_PUBLIC_API_BASE_URL`       | No (URL only) |
-| `EXPO_PUBLIC_COGNITO_REGION`      | No |
-| `EXPO_PUBLIC_COGNITO_USER_POOL_ID` | No |
-| `EXPO_PUBLIC_COGNITO_WEB_CLIENT_ID` / mobile client Id | No |
+| Variable | Sensitive? |
+|----------|------------|
+| `DISCOVERY_BASE_URL` | No (URL only) — **required** for production install builds |
+| `API_BASE_URL` | No — dev default only; production resolves via Discovery |
+| `PRODUCTION_INSTALL` | No — toggles dev presets off |
 
-All signing keys (`RELEASE_STORE_*`, keystore passphrase) SHALL live only in Secrets Manager / CI secret stores.
+All signing keys (release keystore, passphrase) SHALL live only in Secrets Manager / CI secret stores.
 
 ## API server
 
@@ -37,5 +37,7 @@ All signing keys (`RELEASE_STORE_*`, keystore passphrase) SHALL live only in Sec
 | `JWT_SECRET`, `JWT_REFRESH_SECRET` | Yes |
 | `COGNITO_USER_POOL_ID`, `COGNITO_REGION`, `COGNITO_APP_CLIENT_IDS` | Mostly no — pool id is public; protect admin APIs separately |
 | `PROVISION_WEBHOOK_SECRET`        | Yes — shared secret for Cognito provisioning webhook/Lambda callers |
-
+"UserId": "AROAY7XUAN5EYZJAQCK57:sreenathk",
+    "Account": "617913282377",
+    "Arn": "arn:aws:sts::617913282377:assumed-role/AWSReservedSSO_AdminAccess_72874ff1595cf8f7/sreenathk"
 Automated **secret scanning** (GitHub Advanced Security or gitleaks) should run on every PR alongside CI.

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../domain/entities/bootstrap.dart';
+import '../../domain/entities/subscription.dart';
 
 class SecureStorageService {
   SecureStorageService({FlutterSecureStorage? storage})
@@ -19,8 +20,16 @@ class SecureStorageService {
   static const brandEmblemUrlKey = 'brand_emblem_url';
   static const imageStorageTypeKey = 'image_storage_type';
   static const storageReservationStatusKey = 'storage_reservation_status';
+  static const apiBaseUrlKey = 'api_base_url';
+  static const subscriptionKey = 'subscription_json';
+  static const discoveryBaseUrlKey = 'discovery_base_url';
 
-  Future<String?> readEnterpriseId() => _storage.read(key: enterpriseIdKey);
+  Future<String?> readApiBaseUrl() => _storage.read(key: apiBaseUrlKey);
+
+  Future<void> writeApiBaseUrl(String url) =>
+      _storage.write(key: apiBaseUrlKey, value: url);
+
+  Future<void> clearApiBaseUrl() => _storage.delete(key: apiBaseUrlKey);
 
   Future<void> writeEnterpriseId(String enterpriseId) =>
       _storage.write(key: enterpriseIdKey, value: enterpriseId);
@@ -65,6 +74,15 @@ class SecureStorageService {
     await _storage.deleteAll();
   }
 
+  Future<String?> readEnterpriseId() => _storage.read(key: enterpriseIdKey);
+
+  /// Clears enterprise/bootstrap/auth but keeps install-time API URL.
+  Future<void> clearEnterpriseSession() async {
+    await _storage.delete(key: enterpriseIdKey);
+    await _storage.delete(key: bootstrapKey);
+    await clearAuth();
+  }
+
   Future<String?> readThemePreset() => _storage.read(key: themePresetKey);
 
   Future<void> writeThemePreset(String preset) =>
@@ -93,4 +111,22 @@ class SecureStorageService {
         key: storageReservationStatusKey,
         value: status,
       );
+
+  Future<void> writeDiscoveryBaseUrl(String url) =>
+      _storage.write(key: discoveryBaseUrlKey, value: url);
+
+  Future<String?> readDiscoveryBaseUrl() => _storage.read(key: discoveryBaseUrlKey);
+
+  Future<void> writeSubscription(Subscription subscription) => _storage.write(
+        key: subscriptionKey,
+        value: jsonEncode(subscription.toJson()),
+      );
+
+  Future<Subscription?> readSubscription() async {
+    final raw = await _storage.read(key: subscriptionKey);
+    if (raw == null) {
+      return null;
+    }
+    return Subscription.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+  }
 }

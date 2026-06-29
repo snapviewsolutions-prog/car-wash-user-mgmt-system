@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/di/session_controller.dart';
 import '../../domain/entities/user.dart';
+import '../screens/customers/customers_screen.dart';
+import '../screens/customers/customer_detail_screen.dart';
 import '../screens/analytics/analytics_screen.dart';
 import '../screens/bays/bay_overview_screen.dart';
 import '../screens/biometric_lock_screen.dart';
@@ -12,8 +14,13 @@ import '../screens/bootstrap_screen.dart';
 import '../screens/jobs/create_job_screen.dart';
 import '../screens/jobs/job_detail_screen.dart';
 import '../screens/jobs/job_queue_screen.dart';
+import '../screens/install_screen.dart';
 import '../screens/login_screen.dart';
 import '../screens/main_shell.dart';
+import '../screens/scan_device_qr_screen.dart';
+import '../screens/settings/analytics_settings_screen.dart';
+import '../screens/settings/center_service_prices_screen.dart';
+import '../screens/settings/connect_device_screen.dart';
 import '../screens/settings/centers_screen.dart';
 import '../screens/settings/users_screen.dart';
 
@@ -27,7 +34,7 @@ class AppRouter {
 
   late final GoRouter router = GoRouter(
     navigatorKey: _rootNavigatorKey,
-    initialLocation: '/bootstrap',
+    initialLocation: '/install',
     refreshListenable: _SessionListenable(ref),
     redirect: (context, state) {
       final session = ref.read(sessionControllerProvider);
@@ -35,21 +42,35 @@ class AppRouter {
 
       switch (session.status) {
         case SessionStatus.loading:
-          return location == '/bootstrap' ? null : '/bootstrap';
+          return location == '/install' ? null : '/install';
+        case SessionStatus.needsInstall:
+          return location == '/install' || location.startsWith('/install/')
+              ? null
+              : '/install';
         case SessionStatus.needsBootstrap:
-          return location == '/bootstrap' ? null : '/bootstrap';
+          return location == '/install' || location.startsWith('/install/')
+              ? null
+              : '/install';
         case SessionStatus.needsLogin:
-          if (location == '/bootstrap' || location == '/bootstrap/result') {
+          if (location == '/bootstrap' ||
+              location == '/bootstrap/result' ||
+              location == '/install' ||
+              location.startsWith('/install/')) {
             return '/login';
           }
           return location == '/login' ? null : '/login';
         case SessionStatus.needsBiometric:
           return location == '/lock' ? null : '/lock';
         case SessionStatus.authenticated:
-          if (location == '/bootstrap' ||
+          if (location == '/install' ||
+              location.startsWith('/install/') ||
+              location == '/bootstrap' ||
               location == '/login' ||
               location == '/lock') {
             return '/jobs';
+          }
+          if (location == '/settings') {
+            return '/settings/users';
           }
           return _guardRoleRoute(session.user, location);
       }
@@ -67,7 +88,7 @@ class AppRouter {
             ),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: () => context.go('/bootstrap'),
+              onPressed: () => context.go('/install'),
               child: const Text('Back to setup'),
             ),
           ],
@@ -75,6 +96,17 @@ class AppRouter {
       ),
     ),
     routes: [
+      GoRoute(
+        path: '/install',
+        builder: (context, state) => const InstallScreen(),
+        routes: [
+          GoRoute(
+            path: 'scan',
+            parentNavigatorKey: _rootNavigatorKey,
+            builder: (context, state) => const ScanDeviceQrScreen(),
+          ),
+        ],
+      ),
       GoRoute(
         path: '/bootstrap',
         builder: (context, state) => const BootstrapScreen(),
@@ -93,6 +125,10 @@ class AppRouter {
         path: '/lock',
         builder: (context, state) => const BiometricLockScreen(),
       ),
+      GoRoute(
+        path: '/connect-device',
+        builder: (context, state) => const ConnectDeviceScreen(),
+      ),
       ShellRoute(
         navigatorKey: _shellNavigatorKey,
         builder: (context, state, child) => MainShell(child: child),
@@ -104,7 +140,9 @@ class AppRouter {
               GoRoute(
                 path: 'create',
                 parentNavigatorKey: _rootNavigatorKey,
-                builder: (context, state) => const CreateJobScreen(),
+                builder: (context, state) => CreateJobScreen(
+                  insertAfterJobId: state.uri.queryParameters['insertAfter'],
+                ),
               ),
               GoRoute(
                 path: ':jobId',
@@ -125,23 +163,38 @@ class AppRouter {
             builder: (context, state) => const AnalyticsScreen(),
           ),
           GoRoute(
-            path: '/settings',
-            redirect: (_, state) {
-              if (state.uri.path == '/settings') {
-                return '/settings/users';
-              }
-              return null;
-            },
+            path: '/customers',
+            builder: (context, state) => const CustomersScreen(),
             routes: [
               GoRoute(
-                path: 'users',
-                builder: (context, state) => const UsersScreen(),
-              ),
-              GoRoute(
-                path: 'centers',
-                builder: (context, state) => const CentersScreen(),
+                path: ':patronId',
+                parentNavigatorKey: _rootNavigatorKey,
+                builder: (context, state) => CustomerDetailScreen(
+                  patronId: state.pathParameters['patronId']!,
+                ),
               ),
             ],
+          ),
+          GoRoute(
+            path: '/settings/users',
+            builder: (context, state) => const UsersScreen(),
+          ),
+          GoRoute(
+            path: '/settings/centers',
+            builder: (context, state) => const CentersScreen(),
+            routes: [
+              GoRoute(
+                path: ':centerId/service-prices',
+                builder: (context, state) => CenterServicePricesScreen(
+                  centerId: state.pathParameters['centerId']!,
+                  centerName: state.uri.queryParameters['name'] ?? 'Outlet',
+                ),
+              ),
+            ],
+          ),
+          GoRoute(
+            path: '/settings/analytics',
+            builder: (context, state) => const AnalyticsSettingsScreen(),
           ),
         ],
       ),
@@ -153,6 +206,10 @@ class AppRouter {
       return '/login';
     }
 
+    if (location == '/connect-device' && !user.role.canManageUsers) {
+      return '/jobs';
+    }
+
     if (location.startsWith('/settings') && !user.role.canManageUsers) {
       return '/jobs';
     }
@@ -161,7 +218,14 @@ class AppRouter {
       return '/jobs';
     }
 
-    if (location == '/analytics' && !user.role.canViewAnalytics) {
+    if (location == '/analytics' &&
+        !user.role.canViewAnalytics(
+          ref.read(sessionControllerProvider).bootstrap?.analyticsSettings,
+        )) {
+      return '/jobs';
+    }
+
+    if (location.startsWith('/customers') && !user.role.canViewCustomers) {
       return '/jobs';
     }
 

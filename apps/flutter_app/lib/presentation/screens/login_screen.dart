@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/config/install_mode.dart';
 import '../../core/di/session_controller.dart';
 import '../../core/theme/theme_state.dart';
 import '../widgets/glass_panel.dart';
@@ -13,10 +15,19 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
-  final _emailController = TextEditingController(text: 'tech@demo.local');
-  final _passwordController = TextEditingController(text: 'Demo123!');
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
   bool _loading = false;
   bool _obscure = true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (InstallMode.showDeveloperPresets) {
+      _emailController.text = 'tech@demo.local';
+      _passwordController.text = 'Demo123!';
+    }
+  }
 
   @override
   void dispose() {
@@ -31,9 +42,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       email: _emailController.text,
       password: _passwordController.text,
     );
-    if (mounted) {
-      setState(() => _loading = false);
+    if (!mounted) {
+      return;
     }
+    if (ref.read(sessionControllerProvider).status == SessionStatus.authenticated) {
+      TextInput.finishAutofillContext(shouldSave: true);
+    }
+    setState(() => _loading = false);
   }
 
   @override
@@ -52,72 +67,80 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 400),
               child: GlassPanel(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _BrandEmblem(url: emblemUrl),
-                    Text(
-                      'CAR WASH ACCESS',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    if (session.bootstrap != null) ...[
-                      const SizedBox(height: 8),
+                child: AutofillGroup(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _BrandEmblem(url: emblemUrl),
                       Text(
-                        session.bootstrap!.name,
+                        'CAR WASH ACCESS',
                         textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall,
+                        style: Theme.of(context).textTheme.titleLarge,
                       ),
-                    ],
-                    const SizedBox(height: 20),
-                    TextField(
-                      controller: _emailController,
-                      decoration: const InputDecoration(labelText: 'Email'),
-                      keyboardType: TextInputType.emailAddress,
-                      autofillHints: const [AutofillHints.username],
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _passwordController,
-                      decoration: InputDecoration(
-                        labelText: 'Password',
-                        suffixIcon: IconButton(
-                          icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
-                          onPressed: () => setState(() => _obscure = !_obscure),
+                      if (session.bootstrap != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          session.bootstrap!.name,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
+                      ],
+                      const SizedBox(height: 20),
+                      TextField(
+                        controller: _emailController,
+                        decoration: const InputDecoration(labelText: 'Email'),
+                        keyboardType: TextInputType.emailAddress,
+                        textInputAction: TextInputAction.next,
+                        autofillHints: const [AutofillHints.username],
                       ),
-                      obscureText: _obscure,
-                      autofillHints: const [AutofillHints.password],
-                      onSubmitted: (_) => _loading ? null : _submit(),
-                    ),
-                    if (error != null) ...[
                       const SizedBox(height: 12),
-                      Text(
-                        error,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                          fontWeight: FontWeight.bold,
+                      TextField(
+                        controller: _passwordController,
+                        decoration: InputDecoration(
+                          labelText: 'Password',
+                          suffixIcon: IconButton(
+                            icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
+                            onPressed: () => setState(() => _obscure = !_obscure),
+                          ),
                         ),
+                        obscureText: _obscure,
+                        textInputAction: TextInputAction.done,
+                        autofillHints: const [AutofillHints.password],
+                        onSubmitted: (_) => _loading ? null : _submit(),
+                      ),
+                      if (error != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          error,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 24),
+                      FilledButton(
+                        key: const Key('login_submit'),
+                        onPressed: _loading ? null : _submit,
+                        child: _loading
+                            ? const SizedBox(
+                                height: 20,
+                                width: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Text('LOGIN'),
+                      ),
+                      TextButton(
+                        onPressed: () => ref.read(sessionControllerProvider.notifier).resetEnterprise(),
+                        child: const Text('Change enterprise'),
+                      ),
+                      TextButton(
+                        onPressed: () => ref.read(sessionControllerProvider.notifier).resetServer(),
+                        child: const Text('Change server URL'),
                       ),
                     ],
-                    const SizedBox(height: 24),
-                    FilledButton(
-                      key: const Key('login_submit'),
-                      onPressed: _loading ? null : _submit,
-                      child: _loading
-                          ? const SizedBox(
-                              height: 20,
-                              width: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('LOGIN'),
-                    ),
-                    TextButton(
-                      onPressed: () => ref.read(sessionControllerProvider.notifier).resetEnterprise(),
-                      child: const Text('Change enterprise'),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),

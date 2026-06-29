@@ -1,15 +1,22 @@
 import 'package:postgres/postgres.dart';
 
 import '../auth/auth_context.dart';
+import '../centers/center_service.dart';
 import '../db/database.dart';
+import '../patrons/loyalty_service.dart';
+import '../patrons/patron_service.dart';
 import 'job_types.dart';
 import 'queue_service.dart';
 import '../vehicles/vehicle_types.dart';
 
 class JobService {
-  JobService(this._connections);
+  JobService(this._connections, {LoyaltyService? loyalty, PatronService? patrons})
+      : _loyalty = loyalty ?? LoyaltyService(_connections),
+        _patrons = patrons ?? PatronService(_connections);
 
   final ConnectionHolder _connections;
+  final LoyaltyService _loyalty;
+  final PatronService _patrons;
   Connection get _db => _connections.connection;
 
   QueueService get _queue => QueueService(_connections);
@@ -18,6 +25,7 @@ class JobService {
     'Pending',
     'Queued',
     'InProgress',
+    'AwaitingPayment',
     'Completed',
     'Cancelled',
   };
@@ -25,7 +33,8 @@ class JobService {
   static const _validTransitions = {
     'Pending': {'InProgress', 'Queued', 'Cancelled'},
     'Queued': {'InProgress', 'Cancelled'},
-    'InProgress': {'Completed', 'Cancelled'},
+    'InProgress': {'AwaitingPayment', 'Cancelled'},
+    'AwaitingPayment': {'Completed', 'Cancelled'},
     'Completed': <String>{},
     'Cancelled': <String>{},
   };
@@ -42,11 +51,25 @@ class JobService {
 
   static const _jobColumnsWithPlate = '''
     j.job_id, j.enterprise_id, j.center_id, j.bay_id, j.vehicle_id, j.technician_id,
-    j.status, j.price, j.vehicle_make, j.vehicle_model, j.vehicle_color, j.vehicle_type, j.job_type,
+    j.status, j.price,
+    COALESCE(v.make, j.vehicle_make) AS vehicle_make,
+    COALESCE(v.model, j.vehicle_model) AS vehicle_model,
+    COALESCE(v.color, j.vehicle_color) AS vehicle_color,
+    COALESCE(v.vehicle_type, j.vehicle_type) AS vehicle_type,
+    j.job_type,
     j.requested_delivery_at, j.expected_delivery_at,
     j.payment_method, j.amount_paid, j.cash_amount, j.upi_amount,
     j.started_at, j.completed_at, j.cancelled_at, j.created_at,
-    v.registration_number
+    v.registration_number, v.owner_phone, p.tier AS loyalty_tier
+  ''';
+
+  static const _jobJoins = '''
+    FROM jobs j
+    LEFT JOIN vehicles v
+      ON v.vehicle_id = j.vehicle_id
+     AND v.enterprise_id = j.enterprise_id
+    LEFT JOIN patrons p
+      ON p.patron_id = v.patron_id
   ''';
 
   Future<List<Map<String, dynamic>>> listJobs(
@@ -58,11 +81,11 @@ class JobService {
     final parameters = <String, dynamic>{
       'enterpriseId': auth.enterpriseId,
     };
-    final filters = <String>['enterprise_id = @enterpriseId'];
+    final filters = <String>['j.enterprise_id = @enterpriseId'];
 
     if (centerId != null && centerId.isNotEmpty) {
       parameters['centerId'] = centerId;
-      filters.add('center_id = @centerId');
+      filters.add('j.center_id = @centerId');
     }
     if (status != null && status.isNotEmpty) {
       if (!_statuses.contains(status)) {
@@ -71,19 +94,19 @@ class JobService {
         );
       }
       parameters['status'] = status;
-      filters.add('status = @status');
+      filters.add('j.status = @status');
     }
     if (vehicleId != null && vehicleId.isNotEmpty) {
       parameters['vehicleId'] = vehicleId;
-      filters.add('vehicle_id = @vehicleId');
+      filters.add('j.vehicle_id = @vehicleId');
     }
 
     final result = await _db.execute(
       Sql.named('''
-        SELECT $_jobColumns
-        FROM jobs
+        SELECT $_jobColumnsWithPlate
+        $_jobJoins
         WHERE ${filters.join(' AND ')}
-        ORDER BY created_at DESC
+        ORDER BY j.created_at DESC
       '''),
       parameters: parameters,
     );
@@ -102,13 +125,10 @@ class JobService {
     final result = await _db.execute(
       Sql.named('''
         SELECT $_jobColumnsWithPlate
-        FROM jobs j
-        JOIN vehicles v
-          ON v.vehicle_id = j.vehicle_id
-         AND v.enterprise_id = j.enterprise_id
+        $_jobJoins
         WHERE j.enterprise_id = @enterpriseId
           AND j.center_id = @centerId
-          AND j.status IN ('Queued', 'Pending', 'InProgress')
+          AND j.status IN ('Queued', 'Pending', 'InProgress', 'AwaitingPayment')
         ORDER BY j.created_at ASC
       '''),
       parameters: {
@@ -133,25 +153,35 @@ class JobService {
     final mapped = rows.map(_mapJob).toList();
     for (final job in mapped) {
       final jobId = job['jobId'] as String;
-      final snapshot = snapshots.firstWhere((s) => s.jobId == jobId);
+      final snapshot =
+          snapshots.where((s) => s.jobId == jobId).firstOrNull;
       final position = positionById[jobId];
       if (position != null) {
         job['queuePosition'] = position;
       }
-      job['isImmediate'] = snapshot.isImmediate;
-      job['deadlineWarning'] = isDeadlineWarning(
-        snapshot.requestedDeliveryAt,
-        nowUtc,
-      );
+      if (snapshot != null) {
+        job['isImmediate'] = snapshot.isImmediate;
+        job['deadlineWarning'] = isDeadlineWarning(
+          snapshot.requestedDeliveryAt,
+          nowUtc,
+        );
+      } else if (job['status'] == 'AwaitingPayment') {
+        job['isImmediate'] = false;
+        job['deadlineWarning'] = false;
+      }
     }
 
     mapped.sort((a, b) {
-      final aInProgress = a['status'] == 'InProgress';
-      final bInProgress = b['status'] == 'InProgress';
-      if (aInProgress != bInProgress) {
-        return aInProgress ? -1 : 1;
+      int rank(String status) => switch (status) {
+            'InProgress' => 0,
+            'AwaitingPayment' => 1,
+            _ => 2,
+          };
+      final rankCmp = rank(a['status'] as String).compareTo(rank(b['status'] as String));
+      if (rankCmp != 0) {
+        return rankCmp;
       }
-      if (!aInProgress) {
+      if (a['status'] != 'InProgress' && a['status'] != 'AwaitingPayment') {
         final aPos = a['queuePosition'] as int? ?? 999999;
         final bPos = b['queuePosition'] as int? ?? 999999;
         final posCmp = aPos.compareTo(bPos);
@@ -187,6 +217,7 @@ class JobService {
     String? jobType,
     String? deliveryDeadlineTime,
     String? requestedDeliveryAtIso,
+    String? insertAfterJobId,
   }) async {
     await _validateVehicle(auth.enterpriseId, vehicleId);
     await _validateCenter(auth.enterpriseId, centerId);
@@ -205,6 +236,7 @@ class JobService {
     }
 
     final nowUtc = DateTime.now().toUtc();
+    var createdAt = nowUtc;
     DateTime? requestedDeliveryAt;
     if (requestedDeliveryAtIso != null && requestedDeliveryAtIso.isNotEmpty) {
       requestedDeliveryAt = DateTime.parse(requestedDeliveryAtIso).toUtc();
@@ -232,22 +264,48 @@ class JobService {
     final snapshotVehicleType =
         _trimOrNull(vehicleType) ?? vehicleMetadata.vehicleType;
 
-    final jobId = _formatJobId(
-      vehicleId: vehicleId,
-      centerId: centerId,
-      at: nowUtc,
-    );
-
     final active = await _queue.loadActiveJobs(auth.enterpriseId, centerId);
     final waiting = active.where((job) => isQueueWaitingStatus(job.status));
     final inProgress =
         active.where((job) => job.status == 'InProgress').toList();
 
+    if (insertAfterJobId != null && insertAfterJobId.isNotEmpty) {
+      final anchor = active
+          .where((job) => job.jobId == insertAfterJobId)
+          .firstOrNull;
+      if (anchor == null) {
+        throw JobValidationException(
+          'insertAfterJobId must reference a job in the active queue.',
+        );
+      }
+      if (!isQueueWaitingStatus(anchor.status)) {
+        throw JobValidationException(
+          'insertAfterJobId must reference a queued job.',
+        );
+      }
+      try {
+        createdAt = resolveCreatedAtForQueueInsert(
+          nowUtc: nowUtc,
+          waitingJobs: waiting.toList(),
+          inProgressJobs: inProgress,
+          insertAfterJobId: insertAfterJobId,
+        );
+      } on FormatException catch (error) {
+        throw JobValidationException(error.message);
+      }
+    }
+
+    final jobId = _formatJobId(
+      vehicleId: vehicleId,
+      centerId: centerId,
+      at: createdAt,
+    );
+
     final newSnapshot = QueueJobSnapshot(
       jobId: jobId,
       status: 'Queued',
       jobType: jobType,
-      createdAt: nowUtc,
+      createdAt: createdAt,
       requestedDeliveryAt: requestedDeliveryAt,
     );
 
@@ -268,12 +326,12 @@ class JobService {
         INSERT INTO jobs (
           job_id, enterprise_id, center_id, bay_id, vehicle_id, technician_id,
           status, price, vehicle_make, vehicle_model, vehicle_color, vehicle_type, job_type,
-          requested_delivery_at, expected_delivery_at
+          requested_delivery_at, expected_delivery_at, created_at
         )
         VALUES (
           @jobId, @enterpriseId, @centerId, NULL, @vehicleId, @technicianId,
           'Queued', @price, @make, @model, @color, @vehicleType, @jobType,
-          @requestedDeliveryAt, @expectedDeliveryAt
+          @requestedDeliveryAt, @expectedDeliveryAt, @createdAt
         )
         RETURNING $_jobColumns
       '''),
@@ -291,6 +349,7 @@ class JobService {
         'jobType': jobType,
         'requestedDeliveryAt': requestedDeliveryAt,
         'expectedDeliveryAt': expectedDeliveryAt,
+        'createdAt': createdAt,
       },
     );
 
@@ -390,10 +449,12 @@ class JobService {
 
     final setStartedAt =
         nextStatus == 'InProgress' && isQueueWaitingStatus(currentStatus);
-    final setCompletedAt =
-        nextStatus == 'Completed' && currentStatus == 'InProgress';
+    final setAwaitingPayment =
+        nextStatus == 'AwaitingPayment' && currentStatus == 'InProgress';
+    final setCompletedAt = nextStatus == 'Completed' &&
+        (currentStatus == 'InProgress' || currentStatus == 'AwaitingPayment');
     final setCancelledAt = nextStatus == 'Cancelled';
-    final clearBayOnComplete = setCompletedAt;
+    final clearBayOnComplete = setAwaitingPayment || setCompletedAt;
     final clearBayOnCancel = setCancelledAt;
 
     num? nextAmountPaid;
@@ -447,8 +508,24 @@ class JobService {
     final nextTechnicianId = clearTechnicianId
         ? null
         : (technicianId ?? existing['technician_id'] as String?);
-    final nextPrice = price ?? _parsePriceNullable(existing['price']);
     final nextJobType = jobType ?? existing['job_type'] as String?;
+    var nextPrice = price ?? _parsePriceNullable(existing['price']);
+    if (setAwaitingPayment && price == null) {
+      nextPrice = await CenterService(_connections).lookupServicePrice(
+        enterpriseId: auth.enterpriseId,
+        centerId: centerId,
+        vehicleType: existing['vehicle_type'] as String?,
+        jobType: nextJobType,
+      );
+    }
+    String? completionPatronId;
+
+    if (setCompletedAt) {
+      completionPatronId = await _resolvePatronForVehicle(
+        auth.enterpriseId,
+        existing['vehicle_id'] as String,
+      );
+    }
 
     final result = await _db.execute(
       Sql.named('''
@@ -461,6 +538,10 @@ class JobService {
             technician_id = @technicianId,
             price = @price,
             job_type = @jobType,
+            patron_id = CASE
+              WHEN @setCompletedAt THEN @patronId
+              ELSE patron_id
+            END,
             payment_method = CASE
               WHEN @setCompletedAt THEN @paymentMethod
               ELSE payment_method
@@ -510,6 +591,7 @@ class JobService {
         'setCancelledAt': setCancelledAt,
         'clearBayOnComplete': clearBayOnComplete,
         'clearBayOnCancel': clearBayOnCancel,
+        'patronId': completionPatronId,
       },
     );
 
@@ -517,7 +599,22 @@ class JobService {
       throw JobNotFoundException(jobId);
     }
 
-    if (setCompletedAt || setCancelledAt) {
+    if (setCompletedAt &&
+        completionPatronId != null &&
+        nextAmountPaid != null) {
+      try {
+        await _loyalty.onJobCompleted(
+          enterpriseId: auth.enterpriseId,
+          patronId: completionPatronId,
+          jobId: jobId,
+          amountPaid: nextAmountPaid,
+        );
+      } catch (_) {
+        // Payment is already recorded; loyalty refresh must not fail completion.
+      }
+    }
+
+    if (setCompletedAt || setAwaitingPayment || setCancelledAt) {
       await _queue.recalculateImmediateExpectedDeliveries(
         enterpriseId: auth.enterpriseId,
         centerId: centerId,
@@ -530,7 +627,8 @@ class JobService {
       );
     }
 
-    return _mapJob(result.first.toColumnMap());
+    final refreshed = await _findJob(auth.enterpriseId, jobId);
+    return _mapJob(refreshed ?? result.first.toColumnMap());
   }
 
   Future<String?> _pickFreeBay(String enterpriseId, String centerId) async {
@@ -551,10 +649,10 @@ class JobService {
   ) async {
     final result = await _db.execute(
       Sql.named('''
-        SELECT $_jobColumns
-        FROM jobs
-        WHERE job_id = @jobId
-          AND enterprise_id = @enterpriseId
+        SELECT $_jobColumnsWithPlate
+        $_jobJoins
+        WHERE j.job_id = @jobId
+          AND j.enterprise_id = @enterpriseId
         LIMIT 1
       '''),
       parameters: {
@@ -604,6 +702,55 @@ class JobService {
       color: row['color'] as String?,
       vehicleType: row['vehicle_type'] as String?,
     );
+  }
+
+  Future<String?> _resolvePatronForVehicle(
+    String enterpriseId,
+    String vehicleId,
+  ) async {
+    final result = await _db.execute(
+      Sql.named('''
+        SELECT patron_id, owner_phone, owner_name
+        FROM vehicles
+        WHERE vehicle_id = @vehicleId
+          AND enterprise_id = @enterpriseId
+        LIMIT 1
+      '''),
+      parameters: {
+        'vehicleId': vehicleId,
+        'enterpriseId': enterpriseId,
+      },
+    );
+    if (result.isEmpty) {
+      return null;
+    }
+    final row = result.first.toColumnMap();
+    final existingPatronId = row['patron_id'] as String?;
+    if (existingPatronId != null) {
+      return existingPatronId;
+    }
+
+    final ownerPhone = row['owner_phone'] as String?;
+    if (ownerPhone == null || ownerPhone.isEmpty) {
+      return null;
+    }
+
+    try {
+      final patron = await _patrons.ensurePatronForPhone(
+        enterpriseId: enterpriseId,
+        rawPhone: ownerPhone,
+        displayName: row['owner_name'] as String?,
+      );
+      final patronId = patron['patron_id'] as String;
+      await _patrons.linkVehicleToPatron(
+        enterpriseId: enterpriseId,
+        vehicleId: vehicleId,
+        patronId: patronId,
+      );
+      return patronId;
+    } on PatronPhoneConflictException {
+      return null;
+    }
   }
 
   String? _trimOrNull(String? value) {
@@ -720,7 +867,8 @@ class JobService {
     final year = at.year.toString().padLeft(4, '0');
     final hour = at.hour.toString().padLeft(2, '0');
     final minute = at.minute.toString().padLeft(2, '0');
-    final time = '$day::$month::$year.$hour$minute';
+    final second = at.second.toString().padLeft(2, '0');
+    final time = '$day::$month::$year.$hour$minute$second';
 
     return '$vehicleId-$centerId-none-$time';
   }
@@ -734,6 +882,8 @@ class JobService {
       'vehicleId': row['vehicle_id'],
       if (row['registration_number'] != null)
         'registrationNumber': row['registration_number'],
+      if (row['owner_phone'] != null) 'ownerPhone': row['owner_phone'],
+      if (row['loyalty_tier'] != null) 'loyaltyTier': row['loyalty_tier'],
       if (row['technician_id'] != null) 'technicianId': row['technician_id'],
       'status': row['status'],
       if (row['price'] != null) 'price': _parsePrice(row['price']),

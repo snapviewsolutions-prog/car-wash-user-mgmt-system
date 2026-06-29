@@ -1,30 +1,20 @@
-# P8.3 — EventBridge schedule skeleton (enable with retention_schedule_enabled = true)
+# Image retention on the Dart stack runs on the API host (cron), not via HTTP:
 #
-# Ops: point a Lambda or API Destination at:
-#   POST ${var.retention_api_base}/api/v1/retention/reconcile
-#   Header: X-Retention-Scheduler-Secret: <RETENTION_SCHEDULER_SECRET>
+#   0 3 * * 0 cd /opt/carwash/apps/api_server && dart run bin/retention_purge.dart
+#
+# See apps/api_server/README.md. This rule is optional if you wire SSM/cron on the VM.
 
 variable "retention_schedule_enabled" {
   type        = bool
-  description = "Create nightly CloudWatch Events rule (wire target in ops)"
+  description = "Create nightly EventBridge rule (wire SSM/cron target on API VM in ops)"
   default     = false
-}
-
-variable "retention_api_base" {
-  type        = string
-  description = "API base URL without trailing slash, e.g. https://api.staging.example.com"
-  default     = ""
 }
 
 resource "aws_cloudwatch_event_rule" "retention_nightly" {
   count               = var.retention_schedule_enabled ? 1 : 0
   name                = "carwash-retention-nightly"
-  description         = "03:00 UTC — invoke retention reconcile (attach HTTP/Lambda target in ops)"
+  description         = "03:00 UTC — trigger image retention on API host (Dart retention_purge.dart)"
   schedule_expression = "cron(0 3 * * ? *)"
-}
-
-output "retention_reconcile_url" {
-  value = var.retention_api_base != "" ? "${var.retention_api_base}/api/v1/retention/reconcile" : "not-configured"
 }
 
 output "retention_schedule_rule_arn" {

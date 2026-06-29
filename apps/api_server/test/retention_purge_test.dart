@@ -45,9 +45,13 @@ void main() {
 
       final result = await service.run(dryRun: true);
 
+      final vehicleCandidates = result.candidates
+          .where((candidate) => candidate.vehicleId == fixture.vehicleId)
+          .toList();
+
       expect(result.dryRun, isTrue);
-      expect(result.vehiclesOverLimit, 1);
-      expect(result.candidates.length, 2);
+      expect(result.vehiclesOverLimit, greaterThanOrEqualTo(1));
+      expect(vehicleCandidates.length, 2);
       expect(result.deletedCount, 0);
 
       final remainingBytes = await _sumVehicleBytes(
@@ -79,8 +83,15 @@ void main() {
 
       final result = await service.run(dryRun: false);
 
-      expect(result.deletedCount, 2);
-      expect(result.freedBytes, 2 * tenMb);
+      final vehicleCandidates = result.candidates
+          .where((candidate) => candidate.vehicleId == fixture.vehicleId)
+          .toList();
+
+      expect(vehicleCandidates.length, 2);
+      expect(
+        vehicleCandidates.fold<int>(0, (sum, c) => sum + c.byteSize),
+        2 * tenMb,
+      );
 
       final remainingBytes = await _sumVehicleBytes(
         database.connection,
@@ -105,6 +116,94 @@ void main() {
 
       await _cleanupFixture(database.connection, fixture);
     });
+
+    test('purges images older than the 7-day window on the latest job', () async {
+      final fixture = await _seedMixedAgeVehicle(
+        database.connection,
+        blobStorage,
+        enterpriseId: enterpriseId,
+        centerId: centerId,
+        imageByteSize: tenMb,
+        oldImageCount: 3,
+        recentImageCount: 2,
+        oldCreatedAt: fixedNow.subtract(const Duration(days: 10)),
+        recentCreatedAt: fixedNow.subtract(const Duration(days: 1)),
+      );
+
+      final service = RetentionPurgeService(
+        database.holder,
+        blobStorage,
+        clock: () => fixedNow,
+      );
+
+      final result = await service.run(dryRun: false);
+
+      final vehicleCandidates = result.candidates
+          .where((candidate) => candidate.vehicleId == fixture.vehicleId)
+          .toList();
+
+      expect(vehicleCandidates.length, 3);
+
+      final remainingBytes = await _sumVehicleBytes(
+        database.connection,
+        fixture.vehicleId,
+      );
+      expect(remainingBytes, 2 * tenMb);
+
+      for (final imageId in fixture.oldImageIds) {
+        final rows = await database.connection.execute(
+          Sql.named('SELECT 1 FROM job_images WHERE image_id = @imageId'),
+          parameters: {'imageId': imageId},
+        );
+        expect(rows, isEmpty);
+      }
+
+      await _cleanupFixture(database.connection, fixture);
+    });
+
+    test('purges images from older jobs, keeping only the latest job', () async {
+      final fixture = await _seedMultiJobVehicle(
+        database.connection,
+        blobStorage,
+        enterpriseId: enterpriseId,
+        centerId: centerId,
+        imageByteSize: tenMb,
+        oldJobImageCount: 4,
+        latestJobImageCount: 2,
+        oldJobCreatedAt: fixedNow.subtract(const Duration(days: 3)),
+        latestJobCreatedAt: fixedNow.subtract(const Duration(days: 1)),
+      );
+
+      final service = RetentionPurgeService(
+        database.holder,
+        blobStorage,
+        clock: () => fixedNow,
+      );
+
+      final result = await service.run(dryRun: false);
+
+      final vehicleCandidates = result.candidates
+          .where((candidate) => candidate.vehicleId == fixture.vehicleId)
+          .toList();
+
+      expect(vehicleCandidates.length, 4);
+
+      final remainingBytes = await _sumVehicleBytes(
+        database.connection,
+        fixture.vehicleId,
+      );
+      expect(remainingBytes, 2 * tenMb);
+
+      for (final imageId in fixture.oldJobImageIds) {
+        final rows = await database.connection.execute(
+          Sql.named('SELECT 1 FROM job_images WHERE image_id = @imageId'),
+          parameters: {'imageId': imageId},
+        );
+        expect(rows, isEmpty);
+      }
+
+      await _cleanupFixture(database.connection, fixture);
+    });
   });
 }
 
@@ -114,12 +213,18 @@ class _RetentionFixture {
     required this.jobId,
     required this.imageIds,
     required this.storageKeys,
+    this.oldImageIds = const [],
+    this.oldJobImageIds = const [],
+    this.extraJobIds = const [],
   });
 
   final String vehicleId;
   final String jobId;
   final List<String> imageIds;
   final List<String> storageKeys;
+  final List<String> oldImageIds;
+  final List<String> oldJobImageIds;
+  final List<String> extraJobIds;
 }
 
 Future<_RetentionFixture> _seedOverLimitVehicle(
@@ -135,6 +240,204 @@ Future<_RetentionFixture> _seedOverLimitVehicle(
   final vehicleId = 'retention-test-vehicle-$suffix';
   final jobId = 'retention-test-job-$suffix';
 
+  await _insertVehicle(db, vehicleId, enterpriseId, centerId, suffix);
+  await _insertJob(
+    db: db,
+    jobId: jobId,
+    enterpriseId: enterpriseId,
+    centerId: centerId,
+    vehicleId: vehicleId,
+    createdAt: createdAt,
+  );
+
+  final imageIds = <String>[];
+  final storageKeys = <String>[];
+
+  for (var index = 0; index < imageCount; index++) {
+    final image = await _insertImage(
+      db: db,
+      blobStorage: blobStorage,
+      enterpriseId: enterpriseId,
+      vehicleId: vehicleId,
+      jobId: jobId,
+      suffix: suffix,
+      index: index,
+      byteSize: imageByteSize,
+      createdAt: createdAt.add(Duration(minutes: index)),
+    );
+    imageIds.add(image.imageId);
+    storageKeys.add(image.storageKey);
+  }
+
+  return _RetentionFixture(
+    vehicleId: vehicleId,
+    jobId: jobId,
+    imageIds: imageIds,
+    storageKeys: storageKeys,
+  );
+}
+
+Future<_RetentionFixture> _seedMixedAgeVehicle(
+  Connection db,
+  MemoryBlobStorage blobStorage, {
+  required String enterpriseId,
+  required String centerId,
+  required int imageByteSize,
+  required int oldImageCount,
+  required int recentImageCount,
+  required DateTime oldCreatedAt,
+  required DateTime recentCreatedAt,
+}) async {
+  final suffix = DateTime.now().microsecondsSinceEpoch.toString();
+  final vehicleId = 'retention-test-vehicle-$suffix';
+  final jobId = 'retention-test-job-$suffix';
+
+  await _insertVehicle(db, vehicleId, enterpriseId, centerId, suffix);
+  await _insertJob(
+    db: db,
+    jobId: jobId,
+    enterpriseId: enterpriseId,
+    centerId: centerId,
+    vehicleId: vehicleId,
+    createdAt: oldCreatedAt,
+  );
+
+  final imageIds = <String>[];
+  final storageKeys = <String>[];
+  final oldImageIds = <String>[];
+  var index = 0;
+
+  for (var i = 0; i < oldImageCount; i++) {
+    final image = await _insertImage(
+      db: db,
+      blobStorage: blobStorage,
+      enterpriseId: enterpriseId,
+      vehicleId: vehicleId,
+      jobId: jobId,
+      suffix: suffix,
+      index: index++,
+      byteSize: imageByteSize,
+      createdAt: oldCreatedAt.add(Duration(minutes: i)),
+    );
+    imageIds.add(image.imageId);
+    storageKeys.add(image.storageKey);
+    oldImageIds.add(image.imageId);
+  }
+
+  for (var i = 0; i < recentImageCount; i++) {
+    final image = await _insertImage(
+      db: db,
+      blobStorage: blobStorage,
+      enterpriseId: enterpriseId,
+      vehicleId: vehicleId,
+      jobId: jobId,
+      suffix: suffix,
+      index: index++,
+      byteSize: imageByteSize,
+      createdAt: recentCreatedAt.add(Duration(minutes: i)),
+    );
+    imageIds.add(image.imageId);
+    storageKeys.add(image.storageKey);
+  }
+
+  return _RetentionFixture(
+    vehicleId: vehicleId,
+    jobId: jobId,
+    imageIds: imageIds,
+    storageKeys: storageKeys,
+    oldImageIds: oldImageIds,
+  );
+}
+
+Future<_RetentionFixture> _seedMultiJobVehicle(
+  Connection db,
+  MemoryBlobStorage blobStorage, {
+  required String enterpriseId,
+  required String centerId,
+  required int imageByteSize,
+  required int oldJobImageCount,
+  required int latestJobImageCount,
+  required DateTime oldJobCreatedAt,
+  required DateTime latestJobCreatedAt,
+}) async {
+  final suffix = DateTime.now().microsecondsSinceEpoch.toString();
+  final vehicleId = 'retention-test-vehicle-$suffix';
+  final oldJobId = 'retention-test-old-job-$suffix';
+  final latestJobId = 'retention-test-latest-job-$suffix';
+
+  await _insertVehicle(db, vehicleId, enterpriseId, centerId, suffix);
+  await _insertJob(
+    db: db,
+    jobId: oldJobId,
+    enterpriseId: enterpriseId,
+    centerId: centerId,
+    vehicleId: vehicleId,
+    createdAt: oldJobCreatedAt,
+  );
+  await _insertJob(
+    db: db,
+    jobId: latestJobId,
+    enterpriseId: enterpriseId,
+    centerId: centerId,
+    vehicleId: vehicleId,
+    createdAt: latestJobCreatedAt,
+  );
+
+  final imageIds = <String>[];
+  final storageKeys = <String>[];
+  final oldJobImageIds = <String>[];
+  var index = 0;
+
+  for (var i = 0; i < oldJobImageCount; i++) {
+    final image = await _insertImage(
+      db: db,
+      blobStorage: blobStorage,
+      enterpriseId: enterpriseId,
+      vehicleId: vehicleId,
+      jobId: oldJobId,
+      suffix: suffix,
+      index: index++,
+      byteSize: imageByteSize,
+      createdAt: oldJobCreatedAt.add(Duration(minutes: i)),
+    );
+    imageIds.add(image.imageId);
+    storageKeys.add(image.storageKey);
+    oldJobImageIds.add(image.imageId);
+  }
+
+  for (var i = 0; i < latestJobImageCount; i++) {
+    final image = await _insertImage(
+      db: db,
+      blobStorage: blobStorage,
+      enterpriseId: enterpriseId,
+      vehicleId: vehicleId,
+      jobId: latestJobId,
+      suffix: suffix,
+      index: index++,
+      byteSize: imageByteSize,
+      createdAt: latestJobCreatedAt.add(Duration(minutes: i)),
+    );
+    imageIds.add(image.imageId);
+    storageKeys.add(image.storageKey);
+  }
+
+  return _RetentionFixture(
+    vehicleId: vehicleId,
+    jobId: latestJobId,
+    imageIds: imageIds,
+    storageKeys: storageKeys,
+    oldJobImageIds: oldJobImageIds,
+    extraJobIds: [oldJobId],
+  );
+}
+
+Future<void> _insertVehicle(
+  Connection db,
+  String vehicleId,
+  String enterpriseId,
+  String centerId,
+  String suffix,
+) async {
   await db.execute(
     Sql.named('''
       INSERT INTO vehicles (
@@ -151,14 +454,23 @@ Future<_RetentionFixture> _seedOverLimitVehicle(
       'registrationNumber': 'RET-$suffix',
     },
   );
+}
 
+Future<void> _insertJob({
+  required Connection db,
+  required String jobId,
+  required String enterpriseId,
+  required String centerId,
+  required String vehicleId,
+  required DateTime createdAt,
+}) async {
   await db.execute(
     Sql.named('''
       INSERT INTO jobs (
-        job_id, enterprise_id, center_id, vehicle_id, status
+        job_id, enterprise_id, center_id, vehicle_id, status, created_at
       )
       VALUES (
-        @jobId, @enterpriseId, @centerId, @vehicleId, 'Pending'
+        @jobId, @enterpriseId, @centerId, @vehicleId, 'Pending', @createdAt
       )
     '''),
     parameters: {
@@ -166,52 +478,58 @@ Future<_RetentionFixture> _seedOverLimitVehicle(
       'enterpriseId': enterpriseId,
       'centerId': centerId,
       'vehicleId': vehicleId,
+      'createdAt': createdAt,
+    },
+  );
+}
+
+class _InsertedImage {
+  const _InsertedImage({required this.imageId, required this.storageKey});
+
+  final String imageId;
+  final String storageKey;
+}
+
+Future<_InsertedImage> _insertImage({
+  required Connection db,
+  required MemoryBlobStorage blobStorage,
+  required String enterpriseId,
+  required String vehicleId,
+  required String jobId,
+  required String suffix,
+  required int index,
+  required int byteSize,
+  required DateTime createdAt,
+}) async {
+  final imageId = 'retention-test-image-$suffix-$index';
+  final storageKey = '$enterpriseId/jobs/$jobId/$imageId';
+
+  await blobStorage.put(storageKey, List<int>.filled(byteSize, index));
+
+  await db.execute(
+    Sql.named('''
+      INSERT INTO job_images (
+        image_id, job_id, enterprise_id, vehicle_id, storage_key,
+        segment, byte_size, created_at
+      )
+      VALUES (
+        @imageId, @jobId, @enterpriseId, @vehicleId, @storageKey,
+        @segment, @byteSize, @createdAt
+      )
+    '''),
+    parameters: {
+      'imageId': imageId,
+      'jobId': jobId,
+      'enterpriseId': enterpriseId,
+      'vehicleId': vehicleId,
+      'storageKey': storageKey,
+      'segment': 'front',
+      'byteSize': byteSize,
+      'createdAt': createdAt,
     },
   );
 
-  final imageIds = <String>[];
-  final storageKeys = <String>[];
-
-  for (var index = 0; index < imageCount; index++) {
-    final imageId = 'retention-test-image-$suffix-$index';
-    final storageKey = '$enterpriseId/jobs/$jobId/$imageId';
-    final createdAtOffset = createdAt.add(Duration(minutes: index));
-
-    await blobStorage.put(storageKey, List<int>.filled(imageByteSize, index));
-
-    await db.execute(
-      Sql.named('''
-        INSERT INTO job_images (
-          image_id, job_id, enterprise_id, vehicle_id, storage_key,
-          segment, byte_size, created_at
-        )
-        VALUES (
-          @imageId, @jobId, @enterpriseId, @vehicleId, @storageKey,
-          @segment, @byteSize, @createdAt
-        )
-      '''),
-      parameters: {
-        'imageId': imageId,
-        'jobId': jobId,
-        'enterpriseId': enterpriseId,
-        'vehicleId': vehicleId,
-        'storageKey': storageKey,
-        'segment': 'front',
-        'byteSize': imageByteSize,
-        'createdAt': createdAtOffset,
-      },
-    );
-
-    imageIds.add(imageId);
-    storageKeys.add(storageKey);
-  }
-
-  return _RetentionFixture(
-    vehicleId: vehicleId,
-    jobId: jobId,
-    imageIds: imageIds,
-    storageKeys: storageKeys,
-  );
+  return _InsertedImage(imageId: imageId, storageKey: storageKey);
 }
 
 Future<int> _sumVehicleBytes(Connection db, String vehicleId) async {
@@ -236,13 +554,15 @@ Future<int> _sumVehicleBytes(Connection db, String vehicleId) async {
 
 Future<void> _cleanupFixture(Connection db, _RetentionFixture fixture) async {
   await db.execute(
-    Sql.named('DELETE FROM job_images WHERE job_id = @jobId'),
-    parameters: {'jobId': fixture.jobId},
+    Sql.named('DELETE FROM job_images WHERE vehicle_id = @vehicleId'),
+    parameters: {'vehicleId': fixture.vehicleId},
   );
-  await db.execute(
-    Sql.named('DELETE FROM jobs WHERE job_id = @jobId'),
-    parameters: {'jobId': fixture.jobId},
-  );
+  for (final jobId in {fixture.jobId, ...fixture.extraJobIds}) {
+    await db.execute(
+      Sql.named('DELETE FROM jobs WHERE job_id = @jobId'),
+      parameters: {'jobId': jobId},
+    );
+  }
   await db.execute(
     Sql.named('DELETE FROM vehicles WHERE vehicle_id = @vehicleId'),
     parameters: {'vehicleId': fixture.vehicleId},

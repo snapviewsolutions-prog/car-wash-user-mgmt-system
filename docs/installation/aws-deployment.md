@@ -10,12 +10,16 @@ Record account IDs, regions, and ARNs in [`../runbooks/ENVIRONMENTS_AND_SECRETS.
 
 | Tool | Path | Creates | Does **not** create |
 |------|------|---------|---------------------|
-| **Terraform** | `infra/terraform/` | Cognito user pool + RBAC groups + app clients; optional S3 media bucket; optional EventBridge retention rule skeleton | Express runtime, RDS |
-| **SAM (Discovery)** | `infra/discovery/` | Tenant registry (Lambda + HTTP API + DynamoDB) | Cognito, wash-media S3, main API |
-| **SAM (API)** | `infra/api/` | Express API on Lambda + HTTP API | EC2, Cloudflare |
-| **Terraform (EC2)** | `infra/ec2/terraform/` | **Deprecated** — legacy t4g.micro host | New deployments should use SAM API |
+| **Terraform** | `infra/terraform/` | Cognito user pool + RBAC groups + app clients; optional S3 media/analytics buckets; optional Glue catalog for Athena | API runtime, Postgres |
+| **SAM (Discovery)** | `infra/discovery/` | Tenant registry (Lambda + HTTP API + DynamoDB) | Cognito, wash-media S3, client API |
+| **SAM (Client API)** | `infra/serverless/` | **Per-client** serverless stack: DynamoDB, S3, Glue/Athena, cache, sync quota, tenant HTTP API | Platform discovery |
+| **Docker Compose** | `infra/docker/` | Client API + Postgres + MinIO (+ optional Caddy TLS) on a Linux VM — **legacy path** | Platform discovery |
 
-**Recommended production API:** [serverless-api-deployment.md](serverless-api-deployment.md) — **Lambda + HTTP API**, tenant flags in DynamoDB, **S3-only** recurring cost target.
+**Production client API (new):** One SAM stack per client — see [`../serverless/PHASE0.md`](../serverless/PHASE0.md) and [`../../infra/serverless/README.md`](../../infra/serverless/README.md).
+
+**Production client API (legacy):** Docker Compose on a per-client VM — see [`production-sam-deployment.md`](production-sam-deployment.md) Part 2.
+
+**Production discovery:** SAM in the platform account — see [`production-sam-deployment.md`](production-sam-deployment.md) Part 1.
 
 Skipping Terraform is fine for localhost; you can create Cognito/S3 in the console instead.
 
@@ -63,25 +67,23 @@ aws configure export-credentials --profile dev-sso --format env-no-export
 
 **Static keys:** `aws configure` (or `~/.aws/credentials`) also works for operators; avoid long-lived keys on production API tasks (use IAM roles there).
 
-**Region:** pass the same region to Terraform (`-var aws_region=...`) that you use in `packages/api/.env` (`AWS_REGION`, `COGNITO_REGION`). Example: `eu-north-1` with bucket `sv-cw-00000001`. Confirm [Cognito is available](https://docs.aws.amazon.com/general/latest/gr/cognito.html) in your chosen region.
+**Region:** pass the same region to Terraform (`-var aws_region=...`) that you use in `apps/api_server` env (`AWS_REGION`). Example: `eu-north-1` with bucket `sv-cw-00000001`. Confirm [Cognito is available](https://docs.aws.amazon.com/general/latest/gr/cognito.html) in your chosen region.
 
 ---
 
 ## IAM permissions (minimum)
 
-**API EC2 role (Required in prod)** — created by `infra/ec2/terraform`:
+**Client API VM (Docker host)** — instance profile or env-based credentials when `STORAGE_BACKEND=aws`:
 
 - S3: `PutObject`, `GetObject`, `DeleteObject`, tagging on `arn:aws:s3:::BUCKET/*`
-- ECR: pull API image
-- SSM: Session Manager (no SSH required)
 
-**Terraform operator (Optional — when applying `infra/terraform/` or `infra/ec2/terraform/`):**
+**Terraform operator** (when applying `infra/terraform/`):
 
-- Cognito, S3 bucket, optional EventBridge/Lambda
+- Cognito, S3 bucket, optional Glue catalog, EventBridge
 
-**SAM deployer (Optional — only when deploying Discovery):**
+**SAM deployer** (when deploying Discovery):
 
-- CloudFormation, Lambda, API Gateway, DynamoDB
+- CloudFormation, Lambda, API Gateway, DynamoDB, SSM read for JWT secret
 
 ---
 
@@ -136,11 +138,10 @@ terraform apply tfplan
 
 More detail: [`../../infra/terraform/README.md`](../../infra/terraform/README.md).
 
-| Output | API env (Required when using Cognito) |
-|--------|--------------------------------------|
-| `cognito_user_pool_id` | `COGNITO_USER_POOL_ID` |
-| `cognito_mobile_client_id` | `COGNITO_APP_CLIENT_IDS` |
-| `s3_media_bucket` | `AWS_S3_BUCKET` |
+| Output | API env (`apps/api_server/.env` or `infra/docker/.env`) |
+|--------|----------------------------------------------------------|
+| `cognito_user_pool_id` | Cognito config when enabled |
+| `s3_media_bucket` | `S3_BUCKET` when `STORAGE_BACKEND=aws` |
 
 **Optional:** `PROVISION_WEBHOOK_SECRET` + post-confirmation Lambda — see [`../USER_ENROLLMENT_AND_RBAC.md`](../USER_ENROLLMENT_AND_RBAC.md).
 
@@ -152,42 +153,60 @@ More detail: [`../../infra/terraform/README.md`](../../infra/terraform/README.md
 
 Use the same `AWS_PROFILE` / SSO session as Terraform when running `sam deploy` and `aws` seed commands.
 
-Full install steps, parameter meanings, and seed field reference: [`../../infra/discovery/README.md`](../../infra/discovery/README.md).
+Full install steps: [`../../infra/discovery/README.md`](../../infra/discovery/README.md) and [`production-sam-deployment.md`](production-sam-deployment.md).
 
 ```bash
-cd infra/discovery
-npm install --prefix lambda/resolveTenant   # esbuild must be in dependencies for sam build
-sam build
-sam deploy --guided
+cd infra/discovery/lambda && npm install && npm test
+cd .. && sam build && sam deploy --guided
 ```
 
 | Deploy parameter | Default | Purpose |
 |------------------|---------|---------|
-| `StageName` | `prod` | API stage + suffix on `TenantRegistry-*` and `resolveTenant-*` |
-| `CorsAllowOrigin` | `*` | CORS origin for `/resolve` (tighten in production) |
+| `Stage` | `prod` | API stage suffix + `carwash-tenant-registry-{Stage}` table name |
 
 Seed tenant (after deploy):
 
-```bash
-TABLE=$(aws cloudformation describe-stacks --stack-name carwash-discovery \
-  --query "Stacks[0].Outputs[?OutputKey=='TenantRegistryTableName'].OutputValue" --output text)
-./scripts/seed-tenant.sh "$TABLE" scripts/sample-tenant.json
+```powershell
+$TABLE = aws cloudformation describe-stacks --stack-name carwash-discovery-prod `
+  --query "Stacks[0].Outputs[?OutputKey=='TenantRegistryTableName'].OutputValue" --output text
+.\infra\discovery\scripts\seed-tenant.ps1 -TableName $TABLE
 ```
 
 See [`../ZERO_BUILD_SECRETS_AND_DISCOVERY.md`](../ZERO_BUILD_SECRETS_AND_DISCOVERY.md).
 
 ---
 
-## API on EC2 (R4)
+## Client API (serverless — recommended)
 
-**Required** for production mobile + cloud API.
+**One SAM stack per client** in the client's AWS account. Phase 0+ infrastructure lives in `infra/serverless/`.
+
+```powershell
+.\infra\serverless\scripts\deploy-client-stack.ps1 `
+  -EnterpriseSlug khalidco `
+  -EnterpriseId KhalidCoCarwash `
+  -Profile client-prod `
+  -BudgetAlertEmail ops@example.com
+```
 
 | Step | Doc |
 |------|-----|
-| Provision EC2 + ECR | [ec2-api-deployment.md § 1](ec2-api-deployment.md#1-provision-ec2--ecr) |
-| Secrets → `/opt/carwash/.env` | [ec2-api-deployment.md § 2](ec2-api-deployment.md#2-production-secrets) |
-| Build, push, deploy | [ec2-api-deployment.md § 3](ec2-api-deployment.md#3-build-and-deploy-r4) |
-| `https://api.<domain>` | [ec2-api-deployment.md § 4](ec2-api-deployment.md#4-https--cloudflare-tunnel-no-alb) |
+| Deploy per-client stack | [`../serverless/PHASE0.md`](../serverless/PHASE0.md) |
+| Architecture + phases | [`../serverless/README.md`](../serverless/README.md) |
+| Wire `apiBaseUrl` in Discovery | [`../../infra/serverless/README.md`](../../infra/serverless/README.md) |
+
+Target cost: **≤ $2/month per client account** (budget alarm included when email is set).
+
+---
+
+## Client API (Docker VM — legacy)
+
+Legacy path until serverless migration Phase 5 completes.
+
+| Step | Doc |
+|------|-----|
+| VM + Docker Compose | [production-sam-deployment.md § Part 2](production-sam-deployment.md#part-2--client-production-deployment-tenant-api-workload-legacy-vm) |
+| Secrets → `infra/docker/.env` | Same doc § 2.4 |
+| Optional client AWS (S3/Cognito) | [`../../infra/terraform/README.md`](../../infra/terraform/README.md) |
 
 ---
 
@@ -195,8 +214,9 @@ See [`../ZERO_BUILD_SECRETS_AND_DISCOVERY.md`](../ZERO_BUILD_SECRETS_AND_DISCOVE
 
 | Component | Required? |
 |-----------|-----------|
-| **S3** wash media | **Required** (prod) |
-| **RDS** `DATABASE_URL` | **Optional** — in-memory until migrated |
+| **S3** wash media | **Required** (prod) — created by `infra/serverless/` per client |
+| **DynamoDB** | **Required** (serverless client API) — ops + cache + sync quota tables |
+| **RDS** `DATABASE_URL` | **Legacy VM path only** (`apps/api_server`) |
 | **AI jobs** in-process | **Required** HF key on API; no Redis today |
 | **SQS** (future) | **Optional** — before multi-instance API scale-out |
 

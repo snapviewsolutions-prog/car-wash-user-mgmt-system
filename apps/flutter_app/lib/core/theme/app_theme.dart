@@ -97,6 +97,10 @@ abstract final class AppTheme {
           fontWeight: FontWeight.w500,
         ),
         hintStyle: GoogleFonts.outfit(color: palette.textMuted),
+        prefixStyle: GoogleFonts.outfit(
+          color: palette.textPrimary,
+          fontWeight: FontWeight.w600,
+        ),
         border: inputBorder,
         enabledBorder: inputBorder,
         focusedBorder: inputBorder.copyWith(
@@ -127,6 +131,19 @@ abstract final class AppTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: palette.textMuted,
+          textStyle: GoogleFonts.outfit(fontWeight: FontWeight.w600),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: palette.textPrimary,
+          disabledForegroundColor: palette.textMuted.withValues(alpha: 0.5),
+          side: BorderSide(color: palette.border),
+          minimumSize: const Size.fromHeight(48),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(radiusControl),
+          ),
           textStyle: GoogleFonts.outfit(fontWeight: FontWeight.w600),
         ),
       ),

@@ -6,13 +6,15 @@ import 'package:postgres/postgres.dart';
 
 import '../config/env.dart';
 import '../db/database.dart';
+import '../license/license_service.dart';
 import '../models/user_record.dart';
 import 'auth_context.dart';
 
 class AuthService {
-  AuthService(this._connections);
+  AuthService(this._connections, this._license);
 
   final ConnectionHolder _connections;
+  final LicenseService _license;
   Connection get _db => _connections.connection;
 
   Future<Map<String, dynamic>> login({
@@ -41,6 +43,12 @@ class AuthService {
 
     if (!user.isActive || !BCrypt.checkpw(password, user.passwordHash)) {
       throw AuthException('Invalid email or password.');
+    }
+
+    try {
+      await _license.ensureActive(enterpriseId);
+    } on LicenseException catch (error) {
+      throw AuthException(error.message);
     }
 
     final accessToken = await _issueToken(
@@ -86,6 +94,12 @@ class AuthService {
     final user = await _findUserById(userId);
     if (user == null || !user.isActive) {
       throw AuthException('Invalid or expired token.');
+    }
+
+    try {
+      await _license.ensureActive(user.enterpriseId);
+    } on LicenseException catch (error) {
+      throw AuthException(error.message);
     }
 
     return AuthContext(

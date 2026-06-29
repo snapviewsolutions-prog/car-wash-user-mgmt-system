@@ -1,0 +1,21 @@
+version = 0.1
+
+# Example samconfig for enterprise slug "khalidco".
+# Copy to samconfig.toml and adjust, or use deploy-client-stack.ps1.
+
+[default.deploy.parameters]
+stack_name = "carwash-khalidco-prod"
+resolve_s3 = true
+s3_prefix = "carwash-khalidco-prod"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+disable_rollback = true
+parameter_overrides = "Stage=\"prod\" EnterpriseSlug=\"khalidco\" EnterpriseId=\"KhalidCoCarwash\""
+image_repositories = []
+
+[default.global.parameters]
+region = "ap-south-2"
+
+[default.build.parameters]
+cached = true
+parallel = true

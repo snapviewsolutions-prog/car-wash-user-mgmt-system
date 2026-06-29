@@ -15,5 +15,19 @@ void main() {
     test('isCompletePlate accepts formatted Indian plate', () {
       expect(isCompletePlate('KA-01-AB-1234'), isTrue);
     });
+
+    test('looksLikePlateQuery detects formatted and compact plates', () {
+      expect(looksLikePlateQuery('KA-01-AB-1234'), isTrue);
+      expect(looksLikePlateQuery('KA01AB1234'), isTrue);
+      expect(looksLikePlateQuery('KA01'), isTrue);
+      expect(looksLikePlateQuery('Rajesh Kumar'), isFalse);
+    });
+
+    test('looksLikePhoneQuery detects digit-only phone input', () {
+      expect(looksLikePhoneQuery('9876543210'), isTrue);
+      expect(looksLikePhoneQuery('+91 9876543210'), isTrue);
+      expect(looksLikePhoneQuery('KA-01-AB-1234'), isFalse);
+      expect(looksLikePhoneQuery('Rajesh Kumar'), isFalse);
+    });
   });
 }

@@ -90,4 +90,17 @@ void main() {
     expect(serviceMinutesForJobType('Full Wash'), 45);
     expect(serviceMinutesForJobType('Unknown'), defaultServiceMinutes);
   });
+
+  test('resolveCreatedAtForQueueInsert places job between two waiting jobs', () {
+    final first = _job(id: 'a', created: DateTime.utc(2026, 1, 1, 10));
+    final third = _job(id: 'c', created: DateTime.utc(2026, 1, 1, 12));
+    final inserted = resolveCreatedAtForQueueInsert(
+      nowUtc: now,
+      waitingJobs: [first, third],
+      inProgressJobs: const [],
+      insertAfterJobId: 'a',
+    );
+    expect(inserted.isAfter(first.createdAt), isTrue);
+    expect(inserted.isBefore(third.createdAt), isTrue);
+  });
 }

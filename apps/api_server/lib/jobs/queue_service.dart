@@ -156,6 +156,39 @@ List<QueueJobSnapshot> computeDispatchOrder(
   return ordered;
 }
 
+/// Picks a [createdAt] so a new waiting job sorts immediately after [insertAfterJobId].
+DateTime resolveCreatedAtForQueueInsert({
+  required DateTime nowUtc,
+  required List<QueueJobSnapshot> waitingJobs,
+  required List<QueueJobSnapshot> inProgressJobs,
+  required String insertAfterJobId,
+}) {
+  final dispatchOrder = computeDispatchOrder(
+    waitingJobs,
+    inProgressJobs,
+    nowUtc,
+  );
+  final index = dispatchOrder.indexWhere((job) => job.jobId == insertAfterJobId);
+  if (index < 0) {
+    throw FormatException(
+      'insertAfterJobId must reference a job in the active queue.',
+    );
+  }
+
+  final afterAt = dispatchOrder[index].createdAt;
+  if (index + 1 < dispatchOrder.length) {
+    final beforeAt = dispatchOrder[index + 1].createdAt;
+    final gapMs = beforeAt.difference(afterAt).inMilliseconds;
+    if (gapMs > 1) {
+      return afterAt.add(Duration(milliseconds: gapMs ~/ 2));
+    }
+    return afterAt.add(const Duration(milliseconds: 1));
+  }
+
+  final candidate = afterAt.add(const Duration(milliseconds: 1));
+  return candidate.isAfter(nowUtc) ? candidate : nowUtc;
+}
+
 bool _startingWouldViolateScheduled(
   QueueJobSnapshot immediate,
   List<QueueJobSnapshot> scheduled,

@@ -1,3 +1,5 @@
+import '../../core/utils/local_image_storage.dart';
+
 class JobImageRef {
   const JobImageRef({
     required this.imageId,
@@ -6,6 +8,8 @@ class JobImageRef {
     required this.byteSize,
     required this.createdAt,
     this.contentType,
+    this.storageKey,
+    this.checksum,
   });
 
   final String imageId;
@@ -14,6 +18,10 @@ class JobImageRef {
   final int byteSize;
   final DateTime createdAt;
   final String? contentType;
+  final String? storageKey;
+  final String? checksum;
+
+  bool get isLocalStorage => LocalImageStorage.isLocalUri(storageKey);
 
   factory JobImageRef.fromJson(Map<String, dynamic> json) {
     return JobImageRef(
@@ -23,6 +31,8 @@ class JobImageRef {
       byteSize: (json['byteSize'] as num).toInt(),
       createdAt: DateTime.parse(json['createdAt'] as String),
       contentType: json['contentType'] as String?,
+      storageKey: json['storageKey'] as String?,
+      checksum: json['checksum'] as String?,
     );
   }
 }

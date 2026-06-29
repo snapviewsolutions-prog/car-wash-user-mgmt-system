@@ -3,9 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/di/providers.dart';
-import '../../../core/utils/delivery_time.dart';
 import '../../../domain/entities/job.dart';
+import '../../widgets/add_vehicle_job_sheet.dart';
 import '../../widgets/cancel_wash_dialog.dart';
+import '../../widgets/job_post_completion_actions.dart';
+import '../../widgets/queue_job_card.dart';
+import 'all_jobs_tab.dart';
+import 'job_detail_screen.dart';
 
 final jobListProvider = FutureProvider.autoDispose<List<Job>>((ref) async {
   final dataStore = ref.watch(dataStoreAdapterProvider);
@@ -54,10 +58,33 @@ class _JobQueueScreenState extends ConsumerState<JobQueueScreen>
     await ref.read(liveQueueProvider.future);
   }
 
+  Future<void> _completeWash(Job job) async {
+    try {
+      await markJobWashCompleted(ref, job);
+      ref.invalidate(jobDetailProvider(job.jobId));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Wash marked complete. Send WhatsApp or collect payment.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.toString())),
+        );
+      }
+    }
+  }
+
   Future<void> _startQueuedJob(Job job) async {
     try {
       final dataStore = ref.read(dataStoreAdapterProvider);
-      await dataStore.patchJob(job.jobId, status: 'InProgress');
+      final updated = await dataStore.patchJob(job.jobId, status: 'InProgress');
+      await notifyCustomerWashStartedIfNeeded(
+        ref,
+        job: updated,
+        context: mounted ? context : null,
+      );
       ref.invalidate(liveQueueProvider);
       ref.invalidate(jobListProvider);
       if (mounted) {
@@ -108,6 +135,16 @@ class _JobQueueScreenState extends ConsumerState<JobQueueScreen>
     );
   }
 
+  void _insertAfter(Job job) {
+    context.push(
+      '/jobs/create?insertAfter=${Uri.encodeComponent(job.jobId)}',
+    );
+  }
+
+  void _addService(WidgetRef ref, Job job) {
+    showAddVehicleJobSheet(context, ref: ref, anchorJob: job);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -126,10 +163,13 @@ class _JobQueueScreenState extends ConsumerState<JobQueueScreen>
               _LiveQueueTab(
                 onRefresh: _refreshLiveQueue,
                 onStart: _startQueuedJob,
+                onComplete: _completeWash,
                 onCancel: _cancelJob,
                 onCapture: _openCapture,
+                onInsertAfter: _insertAfter,
+                onAddService: _addService,
               ),
-              const _AllJobsTab(),
+              const AllJobsTab(),
             ],
           ),
         ),
@@ -142,14 +182,20 @@ class _LiveQueueTab extends ConsumerStatefulWidget {
   const _LiveQueueTab({
     required this.onRefresh,
     required this.onStart,
+    required this.onComplete,
     required this.onCancel,
     required this.onCapture,
+    required this.onInsertAfter,
+    required this.onAddService,
   });
 
   final Future<void> Function() onRefresh;
   final Future<void> Function(Job job) onStart;
+  final Future<void> Function(Job job) onComplete;
   final Future<void> Function(Job job) onCancel;
   final void Function(Job job) onCapture;
+  final void Function(Job job) onInsertAfter;
+  final void Function(WidgetRef ref, Job job) onAddService;
 
   @override
   ConsumerState<_LiveQueueTab> createState() => _LiveQueueTabState();
@@ -157,6 +203,8 @@ class _LiveQueueTab extends ConsumerStatefulWidget {
 
 class _LiveQueueTabState extends ConsumerState<_LiveQueueTab>
     with AutomaticKeepAliveClientMixin {
+  final _lastKnownStatuses = <String, String>{};
+
   @override
   bool get wantKeepAlive => true;
 
@@ -164,6 +212,32 @@ class _LiveQueueTabState extends ConsumerState<_LiveQueueTab>
   void initState() {
     super.initState();
     _scheduleRefresh();
+  }
+
+  Future<void> _notifyAutoDispatchedJobs(List<Job> jobs) async {
+    final seedOnly = _lastKnownStatuses.isEmpty;
+
+    for (final job in jobs) {
+      final previousStatus = _lastKnownStatuses[job.jobId];
+      _lastKnownStatuses[job.jobId] = job.status;
+
+      if (seedOnly) {
+        continue;
+      }
+
+      final wasWaiting =
+          previousStatus == 'Queued' || previousStatus == 'Pending';
+      if (job.isInProgress && wasWaiting) {
+        await notifyCustomerWashStartedIfNeeded(
+          ref,
+          job: job,
+          context: mounted ? context : null,
+        );
+      }
+    }
+
+    final activeIds = jobs.map((job) => job.jobId).toSet();
+    _lastKnownStatuses.removeWhere((jobId, _) => !activeIds.contains(jobId));
   }
 
   void _scheduleRefresh() {
@@ -180,6 +254,10 @@ class _LiveQueueTabState extends ConsumerState<_LiveQueueTab>
   Widget build(BuildContext context) {
     super.build(context);
     final queueAsync = ref.watch(liveQueueProvider);
+
+    ref.listen(liveQueueProvider, (previous, next) {
+      next.whenData(_notifyAutoDispatchedJobs);
+    });
 
     return _TabBody(
       child: queueAsync.when(
@@ -205,176 +283,33 @@ class _LiveQueueTabState extends ConsumerState<_LiveQueueTab>
               separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (context, index) {
                 final job = jobs[index];
-                return _QueueJobCard(
-                  job: job,
-                  onTap: () => context.push('/jobs/${Uri.encodeComponent(job.jobId)}'),
-                  onStart: job.isWaitingInQueue ? () => widget.onStart(job) : null,
-                  onCancel: () => widget.onCancel(job),
-                  onCapture: () => widget.onCapture(job),
-                );
-              },
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _QueueJobCard extends StatelessWidget {
-  const _QueueJobCard({
-    required this.job,
-    required this.onTap,
-    required this.onCapture,
-    required this.onCancel,
-    this.onStart,
-  });
-
-  final Job job;
-  final VoidCallback onTap;
-  final VoidCallback onCapture;
-  final VoidCallback onCancel;
-  final VoidCallback? onStart;
-
-  @override
-  Widget build(BuildContext context) {
-    final position = job.queuePosition;
-
-    return Card(
-      color: job.deadlineWarning
-          ? Theme.of(context).colorScheme.errorContainer.withValues(alpha: 0.35)
-          : null,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            CircleAvatar(
-              radius: 20,
-              child: Text(
-                position?.toString() ?? '•',
-                style: const TextStyle(fontSize: 13),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  InkWell(
-                    onTap: onTap,
-                    borderRadius: BorderRadius.circular(8),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            job.displayPlate,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                            ),
-                          ),
-                          if (job.vehicleSubtitle != null) ...[
-                            const SizedBox(height: 2),
-                            Text(job.vehicleSubtitle!),
-                          ],
-                          const SizedBox(height: 4),
-                          Text('${job.status} • ${job.jobType ?? 'Wash'}'),
-                          Text(
-                            deliveryLabel(job),
-                            style: TextStyle(
-                              color: job.isWaitingInQueue
-                                  ? Colors.amber.shade700
-                                  : Colors.blue.shade700,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          if (job.bayId != null) Text('Bay: ${job.bayId}'),
-                        ],
-                      ),
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    QueueJobCard(
+                      job: job,
+                      onTap: () => context.push('/jobs/${Uri.encodeComponent(job.jobId)}'),
+                      onStart: job.isWaitingInQueue ? () => widget.onStart(job) : null,
+                      onComplete: job.isInProgress ? () => widget.onComplete(job) : null,
+                      onCancel: () => widget.onCancel(job),
+                      onCapture: () => widget.onCapture(job),
+                      onAddService: job.isActive && !job.isAwaitingPayment
+                          ? () => widget.onAddService(ref, job)
+                          : null,
+                      bottomActions: job.isAwaitingPayment
+                          ? JobPostCompletionActions(job: job, ref: ref)
+                          : null,
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: onCapture,
-                        icon: const Icon(Icons.camera_alt_outlined, size: 18),
-                        label: const Text('Photos'),
-                      ),
-                      if (onStart != null)
-                        FilledButton(
-                          onPressed: onStart,
-                          child: const Text('Start'),
+                    if (job.isWaitingInQueue)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4, bottom: 4),
+                        child: TextButton.icon(
+                          onPressed: () => widget.onInsertAfter(job),
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('Insert vehicle here'),
                         ),
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          foregroundColor: Theme.of(context).colorScheme.error,
-                        ),
-                        onPressed: onCancel,
-                        child: const Text('Cancel'),
                       ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AllJobsTab extends ConsumerStatefulWidget {
-  const _AllJobsTab();
-
-  @override
-  ConsumerState<_AllJobsTab> createState() => _AllJobsTabState();
-}
-
-class _AllJobsTabState extends ConsumerState<_AllJobsTab>
-    with AutomaticKeepAliveClientMixin {
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    final jobsAsync = ref.watch(jobListProvider);
-
-    return _TabBody(
-      child: jobsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => _ScrollableMessage(
-          onRefresh: () async => ref.invalidate(jobListProvider),
-          message: 'Failed to load jobs: $error',
-        ),
-        data: (jobs) {
-          if (jobs.isEmpty) {
-            return _ScrollableMessage(
-              onRefresh: () async => ref.invalidate(jobListProvider),
-              message: 'No jobs yet. Tap New Job to create one.',
-            );
-          }
-          return RefreshIndicator(
-            onRefresh: () async => ref.invalidate(jobListProvider),
-            child: ListView.separated(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(16),
-              itemCount: jobs.length,
-              separatorBuilder: (_, _) => const Divider(),
-              itemBuilder: (context, index) {
-                final job = jobs[index];
-                return ListTile(
-                  title: Text(job.displayPlate),
-                  subtitle: Text('${job.status} • ${job.jobType ?? 'Wash'}'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => context.push('/jobs/${Uri.encodeComponent(job.jobId)}'),
+                  ],
                 );
               },
             ),

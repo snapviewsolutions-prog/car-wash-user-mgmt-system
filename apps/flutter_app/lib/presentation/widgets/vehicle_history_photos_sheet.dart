@@ -1,10 +1,50 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/di/providers.dart';
 import '../../domain/entities/job_image.dart';
+import 'job_segment_image.dart';
+
+Future<bool> _confirmLoadVehiclePhotos(BuildContext context) {
+  return showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Load vehicle photos?'),
+      content: const Text(
+        'This will query cloud storage for previous visit photos and may '
+        'download image data. Continue only if you need to review them.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('Load photos'),
+        ),
+      ],
+    ),
+  ).then((value) => value ?? false);
+}
+
+Future<void> confirmAndShowVehicleHistoryPhotos(
+  BuildContext context,
+  WidgetRef ref, {
+  required String vehicleId,
+  required String plateLabel,
+}) async {
+  final confirmed = await _confirmLoadVehiclePhotos(context);
+  if (!confirmed || !context.mounted) {
+    return;
+  }
+  await showVehicleHistoryPhotos(
+    context,
+    ref,
+    vehicleId: vehicleId,
+    plateLabel: plateLabel,
+  );
+}
 
 Future<void> showVehicleHistoryPhotos(
   BuildContext context,
@@ -48,10 +88,10 @@ class _VehicleHistoryPhotosSheetState
   @override
   void initState() {
     super.initState();
-    _loadImages();
+    _loadImageRefs();
   }
 
-  Future<void> _loadImages() async {
+  Future<void> _loadImageRefs() async {
     try {
       final dataStore = ref.read(dataStoreAdapterProvider);
       final images = await dataStore.listVehicleImages(widget.vehicleId);
@@ -74,57 +114,39 @@ class _VehicleHistoryPhotosSheetState
   }
 
   Future<void> _openImage(JobImageRef image) async {
-    try {
-      final dataStore = ref.read(dataStoreAdapterProvider);
-      final content = await dataStore.getJobImageContent(
-        image.jobId,
-        image.imageId,
-      );
-      if (!mounted) {
-        return;
-      }
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) {
-          return Dialog(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AppBar(
-                  title: Text(image.segment),
-                  automaticallyImplyLeading: false,
-                  actions: [
-                    IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                    ),
-                  ],
-                ),
-                Flexible(
-                  child: InteractiveViewer(
-                    child: Image.memory(
-                      Uint8List.fromList(content.bytes),
-                      fit: BoxFit.contain,
-                      errorBuilder: (context, error, stackTrace) => const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text('Could not display image'),
-                      ),
-                    ),
+    if (!mounted) {
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return Dialog(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppBar(
+                title: Text(image.segment),
+                automaticallyImplyLeading: false,
+                actions: [
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                  ),
+                ],
+              ),
+              Flexible(
+                child: InteractiveViewer(
+                  child: JobSegmentImage(
+                    image: image,
+                    fit: BoxFit.contain,
                   ),
                 ),
-              ],
-            ),
-          );
-        },
-      );
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to load photo: $error')),
-      );
-    }
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -145,7 +167,7 @@ class _VehicleHistoryPhotosSheetState
               ),
               const SizedBox(height: 4),
               Text(
-                'Photos from earlier visits for this vehicle.',
+                'Tap a segment to download and view the photo.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 16),
@@ -187,7 +209,7 @@ class _VehicleHistoryPhotosSheetState
   }
 }
 
-class _ThumbnailTile extends ConsumerStatefulWidget {
+class _ThumbnailTile extends StatelessWidget {
   const _ThumbnailTile({
     required this.image,
     required this.onTap,
@@ -197,44 +219,11 @@ class _ThumbnailTile extends ConsumerStatefulWidget {
   final VoidCallback onTap;
 
   @override
-  ConsumerState<_ThumbnailTile> createState() => _ThumbnailTileState();
-}
-
-class _ThumbnailTileState extends ConsumerState<_ThumbnailTile> {
-  Uint8List? _previewBytes;
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadPreview();
-  }
-
-  Future<void> _loadPreview() async {
-    try {
-      final dataStore = ref.read(dataStoreAdapterProvider);
-      final content = await dataStore.getJobImageContent(
-        widget.image.jobId,
-        widget.image.imageId,
-      );
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _previewBytes = Uint8List.fromList(content.bytes);
-        _loading = false;
-      });
-    } catch (_) {
-      if (mounted) {
-        setState(() => _loading = false);
-      }
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     return InkWell(
-      onTap: widget.onTap,
+      onTap: onTap,
       child: DecoratedBox(
         decoration: BoxDecoration(
           border: Border.all(color: Theme.of(context).dividerColor),
@@ -244,37 +233,20 @@ class _ThumbnailTileState extends ConsumerState<_ThumbnailTile> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: _loading
-                  ? const Center(
-                      child: SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    )
-                  : _previewBytes != null
-                      ? ClipRRect(
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(7),
-                          ),
-                          child: Image.memory(
-                            _previewBytes!,
-                            fit: BoxFit.cover,
-                          ),
-                        )
-                      : ColoredBox(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .surfaceContainerHighest,
-                          child: const Center(
-                            child: Icon(Icons.broken_image, size: 28),
-                          ),
-                        ),
+              child: ColoredBox(
+                color: colorScheme.surfaceContainerHighest,
+                child: Center(
+                  child: Icon(
+                    Icons.photo_outlined,
+                    color: colorScheme.primary,
+                  ),
+                ),
+              ),
             ),
             Padding(
               padding: const EdgeInsets.all(4),
               child: Text(
-                widget.image.segment,
+                image.segment,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.labelSmall,

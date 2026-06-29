@@ -2,14 +2,29 @@ import 'package:postgres/postgres.dart';
 
 import '../auth/auth_context.dart';
 import '../db/database.dart';
+import '../patrons/patron_service.dart';
+import '../patrons/phone_number.dart';
 import 'registration_number.dart';
 import 'vehicle_types.dart';
 
 class VehicleService {
-  VehicleService(this._connections);
+  VehicleService(this._connections, {PatronService? patronService})
+      : _patrons = patronService ?? PatronService(_connections);
 
   final ConnectionHolder _connections;
+  final PatronService _patrons;
   Connection get _db => _connections.connection;
+
+  static const _vehicleSelect = '''
+    v.vehicle_id, v.enterprise_id, v.center_id, v.registration_number,
+    v.make, v.model, v.color, v.vehicle_type, v.owner_name, v.owner_phone,
+    v.patron_id, p.tier AS loyalty_tier
+  ''';
+
+  static const _vehicleFrom = '''
+    FROM vehicles v
+    LEFT JOIN patrons p ON p.patron_id = v.patron_id
+  ''';
 
   Future<List<Map<String, dynamic>>> listVehicles(
     AuthContext auth, {
@@ -19,25 +34,24 @@ class VehicleService {
     final parameters = <String, dynamic>{
       'enterpriseId': auth.enterpriseId,
     };
-    final filters = <String>['enterprise_id = @enterpriseId'];
+    final filters = <String>['v.enterprise_id = @enterpriseId'];
 
     if (registrationNumber != null && registrationNumber.trim().isNotEmpty) {
       parameters['registrationNumber'] =
           normalizeRegistrationNumber(registrationNumber);
-      filters.add('registration_number = @registrationNumber');
+      filters.add('v.registration_number = @registrationNumber');
     }
     if (centerId != null && centerId.isNotEmpty) {
       parameters['centerId'] = centerId;
-      filters.add('center_id = @centerId');
+      filters.add('v.center_id = @centerId');
     }
 
     final result = await _db.execute(
       Sql.named('''
-        SELECT vehicle_id, enterprise_id, center_id, registration_number,
-               make, model, color, vehicle_type, owner_name, owner_phone
-        FROM vehicles
+        SELECT $_vehicleSelect
+        $_vehicleFrom
         WHERE ${filters.join(' AND ')}
-        ORDER BY registration_number
+        ORDER BY v.registration_number
       '''),
       parameters: parameters,
     );
@@ -57,11 +71,10 @@ class VehicleService {
 
     final result = await _db.execute(
       Sql.named('''
-        SELECT vehicle_id, enterprise_id, center_id, registration_number,
-               make, model, color, vehicle_type, owner_name, owner_phone
-        FROM vehicles
-        WHERE enterprise_id = @enterpriseId
-          AND registration_number = @registrationNumber
+        SELECT $_vehicleSelect
+        $_vehicleFrom
+        WHERE v.enterprise_id = @enterpriseId
+          AND v.registration_number = @registrationNumber
         LIMIT 1
       '''),
       parameters: {
@@ -81,6 +94,7 @@ class VehicleService {
         if (vehicle['ownerName'] != null) 'name': vehicle['ownerName'],
         if (vehicle['ownerPhone'] != null) 'phone': vehicle['ownerPhone'],
       },
+      if (vehicle['loyaltyTier'] != null) 'loyaltyTier': vehicle['loyaltyTier'],
     };
   }
 
@@ -113,6 +127,10 @@ class VehicleService {
         '${auth.enterpriseId}-vehicle-${DateTime.now().millisecondsSinceEpoch}';
 
     try {
+      final normalizedPhone = ownerPhone != null
+          ? normalizePhoneNumber(ownerPhone)
+          : null;
+
       final result = await _db.execute(
         Sql.named('''
           INSERT INTO vehicles (
@@ -124,7 +142,7 @@ class VehicleService {
             @make, @model, @color, @vehicleType, @ownerName, @ownerPhone
           )
           RETURNING vehicle_id, enterprise_id, center_id, registration_number,
-                    make, model, color, vehicle_type, owner_name, owner_phone
+                    make, model, color, vehicle_type, owner_name, owner_phone, patron_id
         '''),
         parameters: {
           'vehicleId': vehicleId,
@@ -136,14 +154,38 @@ class VehicleService {
           'color': color?.trim(),
           'vehicleType': vehicleType?.trim(),
           'ownerName': ownerName?.trim(),
-          'ownerPhone': ownerPhone?.trim(),
+          'ownerPhone': normalizedPhone,
         },
       );
 
-      return _mapVehicle(result.first.toColumnMap());
+      var vehicle = _mapVehicle(result.first.toColumnMap());
+      if (normalizedPhone != null && isValidPhoneNumber(normalizedPhone)) {
+        final patron = await _patrons.ensurePatronForPhone(
+          enterpriseId: auth.enterpriseId,
+          rawPhone: normalizedPhone,
+          displayName: ownerName,
+        );
+        await _patrons.linkVehicleToPatron(
+          enterpriseId: auth.enterpriseId,
+          vehicleId: vehicleId,
+          patronId: patron['patron_id'] as String,
+        );
+        final refreshed = await _findVehicle(auth.enterpriseId, vehicleId);
+        if (refreshed != null) {
+          vehicle = _mapVehicle(refreshed);
+        }
+      }
+
+      return vehicle;
     } on UniqueViolationException {
       throw VehicleConflictException(
         'A vehicle with this registration number already exists.',
+      );
+    } on PatronPhoneConflictException catch (error) {
+      throw VehiclePhoneConflictException(
+        existingPatronId: error.existingPatronId,
+        displayName: error.displayName,
+        maskedPrimaryPhone: error.maskedPrimaryPhone,
       );
     }
   }
@@ -167,6 +209,10 @@ class VehicleService {
     _validateVehicleType(vehicleType);
 
     try {
+      final normalizedPhone = ownerPhone != null
+          ? normalizePhoneNumber(ownerPhone)
+          : null;
+
       final result = await _db.execute(
         Sql.named('''
           UPDATE vehicles
@@ -185,7 +231,7 @@ class VehicleService {
           WHERE vehicle_id = @vehicleId
             AND enterprise_id = @enterpriseId
           RETURNING vehicle_id, enterprise_id, center_id, registration_number,
-                    make, model, color, vehicle_type, owner_name, owner_phone
+                    make, model, color, vehicle_type, owner_name, owner_phone, patron_id
         '''),
         parameters: {
           'vehicleId': vehicleId,
@@ -200,7 +246,7 @@ class VehicleService {
           'color': color?.trim(),
           'vehicleType': vehicleType?.trim(),
           'ownerName': ownerName?.trim(),
-          'ownerPhone': ownerPhone?.trim(),
+          'ownerPhone': normalizedPhone ?? ownerPhone?.trim(),
         },
       );
 
@@ -208,10 +254,34 @@ class VehicleService {
         throw VehicleNotFoundException(vehicleId);
       }
 
-      return _mapVehicle(result.first.toColumnMap());
+      var vehicle = _mapVehicle(result.first.toColumnMap());
+      if (normalizedPhone != null && isValidPhoneNumber(normalizedPhone)) {
+        final patron = await _patrons.ensurePatronForPhone(
+          enterpriseId: auth.enterpriseId,
+          rawPhone: normalizedPhone,
+          displayName: ownerName,
+        );
+        await _patrons.linkVehicleToPatron(
+          enterpriseId: auth.enterpriseId,
+          vehicleId: vehicleId,
+          patronId: patron['patron_id'] as String,
+        );
+        final refreshed = await _findVehicle(auth.enterpriseId, vehicleId);
+        if (refreshed != null) {
+          vehicle = _mapVehicle(refreshed);
+        }
+      }
+
+      return vehicle;
     } on UniqueViolationException {
       throw VehicleConflictException(
         'A vehicle with this registration number already exists.',
+      );
+    } on PatronPhoneConflictException catch (error) {
+      throw VehiclePhoneConflictException(
+        existingPatronId: error.existingPatronId,
+        displayName: error.displayName,
+        maskedPrimaryPhone: error.maskedPrimaryPhone,
       );
     }
   }
@@ -246,11 +316,10 @@ class VehicleService {
   ) async {
     final result = await _db.execute(
       Sql.named('''
-        SELECT vehicle_id, enterprise_id, center_id, registration_number,
-               make, model, color, vehicle_type, owner_name, owner_phone
-        FROM vehicles
-        WHERE vehicle_id = @vehicleId
-          AND enterprise_id = @enterpriseId
+        SELECT $_vehicleSelect
+        $_vehicleFrom
+        WHERE v.vehicle_id = @vehicleId
+          AND v.enterprise_id = @enterpriseId
         LIMIT 1
       '''),
       parameters: {
@@ -312,6 +381,8 @@ class VehicleService {
       if (row['vehicle_type'] != null) 'vehicleType': row['vehicle_type'],
       if (row['owner_name'] != null) 'ownerName': row['owner_name'],
       if (row['owner_phone'] != null) 'ownerPhone': row['owner_phone'],
+      if (row['patron_id'] != null) 'patronId': row['patron_id'],
+      if (row['loyalty_tier'] != null) 'loyaltyTier': row['loyalty_tier'],
     };
   }
 }
@@ -332,4 +403,16 @@ class VehicleValidationException implements Exception {
   VehicleValidationException(this.message);
 
   final String message;
+}
+
+class VehiclePhoneConflictException implements Exception {
+  VehiclePhoneConflictException({
+    required this.existingPatronId,
+    this.displayName,
+    required this.maskedPrimaryPhone,
+  });
+
+  final String existingPatronId;
+  final String? displayName;
+  final String maskedPrimaryPhone;
 }

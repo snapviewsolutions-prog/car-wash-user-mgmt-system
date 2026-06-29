@@ -1,101 +1,90 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Car Wash Platform — serverless tenant discovery (Option 2)
+Description: SnapView tenant discovery (activate / resolve / verify-enrollment)
+
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+
+  JwtSecret:
+    Type: String
+    Default: /carwash/discovery/jwt-secret
+    Description: SSM Parameter Store path (SecureString) for JWT signing secret
 
 Globals:
   Function:
-    Timeout: 10
     Runtime: nodejs20.x
-    Architectures:
-      - x86_64
-
-Parameters:
-  StageName:
-    Type: String
-    Default: prod
-  CorsAllowOrigin:
-    Type: String
-    Default: '*'
+    Timeout: 30
+    MemorySize: 512
 
 Resources:
   TenantRegistryTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: !Sub 'TenantRegistry-${StageName}'
+      TableName: !Sub carwash-tenant-registry-${Stage}
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
-        - AttributeName: tenantCode
-          AttributeType: S
-        - AttributeName: tenantId
+        - AttributeName: enterpriseId
           AttributeType: S
       KeySchema:
-        - AttributeName: tenantCode
+        - AttributeName: enterpriseId
           KeyType: HASH
-      GlobalSecondaryIndexes:
-        - IndexName: TenantIdIndex
-          KeySchema:
-            - AttributeName: tenantId
-              KeyType: HASH
-          Projection:
-            ProjectionType: ALL
 
-  DiscoveryHttpApi:
+  DiscoveryApi:
     Type: AWS::Serverless::HttpApi
     Properties:
-      StageName: !Ref StageName
-      CorsConfiguration:
-        AllowOrigins:
-          - !Ref CorsAllowOrigin
-        AllowMethods:
-          - POST
-          - OPTIONS
-        AllowHeaders:
-          - Content-Type
-        MaxAge: 600
+      StageName: !Ref Stage
 
-  ResolveTenantFunction:
+  ActivateFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: !Sub 'resolveTenant-${StageName}'
+      CodeUri: lambda/
       Handler: index.handler
-      CodeUri: lambda/resolveTenant/
-      Description: Resolves tenantCode to API + Cognito config
       Environment:
         Variables:
           TABLE_NAME: !Ref TenantRegistryTable
-          CORS_ALLOW_ORIGIN: !Ref CorsAllowOrigin
+          JWT_SECRET_SSM_PATH: !Ref JwtSecret
       Policies:
-        - DynamoDBReadPolicy:
+        - DynamoDBCrudPolicy:
             TableName: !Ref TenantRegistryTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${JwtSecret}
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+              Resource: '*'
       Events:
-        ResolvePost:
+        Health:
           Type: HttpApi
           Properties:
-            ApiId: !Ref DiscoveryHttpApi
-            Path: /resolve
+            ApiId: !Ref DiscoveryApi
+            Path: /health
+            Method: GET
+        Activate:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DiscoveryApi
+            Path: /discovery/activate
             Method: POST
-        ResolveOptions:
+        Resolve:
           Type: HttpApi
           Properties:
-            ApiId: !Ref DiscoveryHttpApi
-            Path: /resolve
-            Method: OPTIONS
-    Metadata:
-      BuildMethod: esbuild
-      BuildProperties:
-        Minify: true
-        Target: es2022
-        Sourcemap: true
-        EntryPoints:
-          - index.ts
+            ApiId: !Ref DiscoveryApi
+            Path: /discovery/resolve
+            Method: POST
+        VerifyEnrollment:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DiscoveryApi
+            Path: /discovery/verify-enrollment
+            Method: POST
 
 Outputs:
   DiscoveryApiUrl:
-    Description: Base URL for discovery HTTP API (append /resolve)
-    Value: !Sub 'https://${DiscoveryHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}'
-  ResolveEndpoint:
-    Description: Full POST /resolve URL
-    Value: !Sub 'https://${DiscoveryHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}/resolve'
+    Value: !Sub https://${DiscoveryApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}
   TenantRegistryTableName:
-    Description: DynamoDB table name
     Value: !Ref TenantRegistryTable

@@ -10,6 +10,8 @@ class Vehicle {
     this.vehicleType,
     this.ownerName,
     this.ownerPhone,
+    this.patronId,
+    this.loyaltyTier,
   });
 
   final String vehicleId;
@@ -22,6 +24,8 @@ class Vehicle {
   final String? vehicleType;
   final String? ownerName;
   final String? ownerPhone;
+  final String? patronId;
+  final String? loyaltyTier;
 
   factory Vehicle.fromJson(Map<String, dynamic> json) {
     return Vehicle(
@@ -35,6 +39,8 @@ class Vehicle {
       vehicleType: json['vehicleType'] as String?,
       ownerName: json['ownerName'] as String?,
       ownerPhone: json['ownerPhone'] as String?,
+      patronId: json['patronId'] as String?,
+      loyaltyTier: json['loyaltyTier'] as String?,
     );
   }
 }

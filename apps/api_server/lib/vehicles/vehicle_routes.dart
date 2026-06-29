@@ -103,6 +103,16 @@ Router createVehicleRouter({
           return jsonResponse(400, {'error': error.message});
         } on VehicleConflictException catch (error) {
           return jsonResponse(409, {'error': error.message});
+        } on VehiclePhoneConflictException catch (error) {
+          return jsonResponse(409, {
+            'code': 'PHONE_IS_SECONDARY',
+            'error':
+                'This number is a secondary contact for ${error.displayName ?? 'another customer'}. '
+                'Remove it from secondary or add the vehicle to the existing account.',
+            'existingPatronId': error.existingPatronId,
+            'displayName': error.displayName,
+            'maskedPrimaryPhone': error.maskedPrimaryPhone,
+          });
         } on FormatException {
           return jsonResponse(400, {'error': 'Invalid JSON body'});
         }
@@ -193,6 +203,16 @@ Router createVehicleRouter({
           return jsonResponse(400, {'error': error.message});
         } on VehicleConflictException catch (error) {
           return jsonResponse(409, {'error': error.message});
+        } on VehiclePhoneConflictException catch (error) {
+          return jsonResponse(409, {
+            'code': 'PHONE_IS_SECONDARY',
+            'error':
+                'This number is a secondary contact for ${error.displayName ?? 'another customer'}. '
+                'Remove it from secondary or add the vehicle to the existing account.',
+            'existingPatronId': error.existingPatronId,
+            'displayName': error.displayName,
+            'maskedPrimaryPhone': error.maskedPrimaryPhone,
+          });
         } on FormatException {
           return jsonResponse(400, {'error': 'Invalid JSON body'});
         }

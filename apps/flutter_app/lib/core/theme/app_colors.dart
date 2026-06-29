@@ -21,6 +21,7 @@ abstract final class AppColors {
   static const statusPending = Color(0xFFFFD700);
   static const statusProgress = Color(0xFF60A5FA);
   static const statusCompleted = Color(0xFF34D399);
+  static const statusCancelled = danger;
 
   static const bodyHalo = Color(0x26FFD700);
 }

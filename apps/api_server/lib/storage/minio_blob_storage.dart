@@ -10,6 +10,7 @@ class MinioBlobStorage implements BlobStorageAdapter {
   MinioBlobStorage({
     required Minio client,
     required String bucket,
+    this.imageStorageClass,
   })  : _client = client,
         _bucket = bucket;
 
@@ -30,11 +31,13 @@ class MinioBlobStorage implements BlobStorageAdapter {
         pathStyle: true,
       ),
       bucket: Env.s3Bucket,
+      imageStorageClass: Env.effectiveImageStorageClass,
     );
   }
 
   final Minio _client;
   final String _bucket;
+  final String? imageStorageClass;
 
   Future<void> ensureBucket() async {
     final exists = await _client.bucketExists(_bucket);
@@ -71,6 +74,10 @@ class MinioBlobStorage implements BlobStorageAdapter {
     final metadata = <String, String>{};
     if (contentType != null && contentType.isNotEmpty) {
       metadata['Content-Type'] = contentType;
+    }
+    final storageClass = imageStorageClass;
+    if (storageClass != null && storageClass.isNotEmpty) {
+      metadata['x-amz-storage-class'] = storageClass;
     }
 
     await _client.putObject(

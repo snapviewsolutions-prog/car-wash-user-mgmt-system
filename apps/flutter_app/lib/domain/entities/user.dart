@@ -1,3 +1,5 @@
+import 'analytics.dart';
+
 enum UserRole {
   owner('OWNER'),
   supervisor('SUPERVISOR'),
@@ -14,7 +16,40 @@ enum UserRole {
     );
   }
 
-  bool get canViewAnalytics => this == UserRole.owner || this == UserRole.supervisor;
+  bool canViewOperationsAnalytics(AnalyticsSettings? settings) {
+    switch (this) {
+      case UserRole.owner:
+        return true;
+      case UserRole.supervisor:
+        return settings?.supervisorAnalyticsEnabled ?? true;
+      case UserRole.technician:
+        return false;
+    }
+  }
+
+  bool canViewFinancialAnalytics(AnalyticsSettings? settings) {
+    switch (this) {
+      case UserRole.owner:
+        return true;
+      case UserRole.supervisor:
+        return (settings?.supervisorAnalyticsEnabled ?? true) &&
+            (settings?.supervisorFinancialAccessEnabled ?? false);
+      case UserRole.technician:
+        return false;
+    }
+  }
+
+  /// Whether the analytics tab should appear at all.
+  bool canViewAnalytics(AnalyticsSettings? settings) =>
+      canViewOperationsAnalytics(settings);
+
+  bool get canViewCustomers =>
+      this == UserRole.owner || this == UserRole.supervisor;
+
+  bool get canViewPatronFinancials => this == UserRole.owner;
+
+  bool get canLoadVehiclePhotos =>
+      this == UserRole.owner || this == UserRole.supervisor;
 
   bool get canManageUsers => this == UserRole.owner;
 

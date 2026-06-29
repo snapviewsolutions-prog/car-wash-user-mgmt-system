@@ -1,3 +1,6 @@
+import 'subscription.dart';
+import 'analytics.dart';
+
 class Bay {
   const Bay({
     required this.bayId,
@@ -45,12 +48,19 @@ class Bootstrap {
     required this.name,
     required this.featureFlags,
     required this.centers,
+    this.subscription,
+    this.analyticsSettings = const AnalyticsSettings(
+      supervisorAnalyticsEnabled: true,
+      supervisorFinancialAccessEnabled: false,
+    ),
   });
 
   final String enterpriseId;
   final String name;
   final Map<String, bool> featureFlags;
   final List<WashCenter> centers;
+  final Subscription? subscription;
+  final AnalyticsSettings analyticsSettings;
 
   factory Bootstrap.fromJson(Map<String, dynamic> json) {
     final flags = (json['featureFlags'] as Map<String, dynamic>? ?? {})
@@ -63,6 +73,12 @@ class Bootstrap {
       centers: centersJson
           .map((center) => WashCenter.fromJson(center as Map<String, dynamic>))
           .toList(),
+      subscription: Subscription.fromJson(
+        json['subscription'] as Map<String, dynamic>?,
+      ),
+      analyticsSettings: AnalyticsSettings.fromJson(
+        json['analyticsSettings'] as Map<String, dynamic>?,
+      ),
     );
   }
 
@@ -87,5 +103,7 @@ class Bootstrap {
           },
         )
         .toList(),
+    if (subscription != null) 'subscription': subscription!.toJson(),
+    'analyticsSettings': analyticsSettings.toJson(),
   };
 }

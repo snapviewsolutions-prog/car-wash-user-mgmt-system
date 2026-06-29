@@ -13,6 +13,7 @@ import '../../data/adapters/rest/rest_blob_storage_adapter.dart';
 import '../../data/adapters/rest/rest_data_store_adapter.dart';
 import '../../data/adapters/compressing_image_processing_adapter.dart';
 import '../../data/adapters/rest/rest_notification_adapter.dart';
+import '../../core/theme/theme_state.dart';
 import '../../domain/entities/bootstrap.dart';
 import '../../domain/entities/user.dart';
 import '../storage/secure_storage_service.dart';
@@ -36,7 +37,13 @@ final dataStoreAdapterProvider = Provider<DataStoreAdapter>((ref) {
 
 final blobStorageAdapterProvider = Provider<BlobStorageAdapter>((ref) {
   final client = ref.watch(dioClientProvider);
-  return RestBlobStorageAdapter(client);
+  final storage = ref.watch(secureStorageProvider);
+  return RestBlobStorageAdapter(
+    client,
+    imageStorageTypeResolver: () async => ImageStorageType.fromStorageKey(
+      await storage.readImageStorageType(),
+    ),
+  );
 });
 
 final imageProcessingAdapterProvider = Provider<ImageProcessingAdapter>(

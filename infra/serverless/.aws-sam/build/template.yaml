@@ -1,0 +1,569 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Per-client serverless tenant API stack. DynamoDB, S3, Glue/Athena, cache
+  + sync-quota, API Lambda, purge worker, nightly analytics export.
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+    AllowedPattern: ^[a-z0-9-]+$
+  EnterpriseSlug:
+    Type: String
+    Description: Lowercase slug for resource names (e.g. khalidco)
+    AllowedPattern: ^[a-z0-9-]+$
+    MinLength: 2
+    MaxLength: 32
+  EnterpriseId:
+    Type: String
+    Description: "Tenant enterpriseId slug (e.g. KhalidCoCarwash) \u2014 used in Glue\
+      \ partition projection"
+    MinLength: 2
+    MaxLength: 64
+  JwtSecretSsmPath:
+    Type: String
+    Default: /carwash/discovery/jwt-secret
+    Description: "SSM SecureString path \u2014 must match platform Discovery JWT secret"
+  AnalyticsPrefix:
+    Type: String
+    Default: analytics
+  CacheTtlSeconds:
+    Type: Number
+    Default: 1800
+    Description: Server-side query cache TTL (30 minutes)
+  SupervisorSyncLimitPerDay:
+    Type: Number
+    Default: 20
+  OwnerSyncLimitPerDay:
+    Type: Number
+    Default: 30
+  AthenaBytesScannedCutoffPerQuery:
+    Type: Number
+    Default: 104857600
+    Description: 100 MB per-query scan cap for Athena workgroup
+  AnalyticsExportSecret:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: Optional secret for POST /analytics/export
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 29
+    MemorySize: 256
+    Architectures:
+    - arm64
+    Environment:
+      Variables:
+        STAGE:
+          Ref: Stage
+        ENTERPRISE_SLUG:
+          Ref: EnterpriseSlug
+        ENTERPRISE_ID:
+          Ref: EnterpriseId
+        OPS_TABLE_NAME:
+          Ref: OpsTable
+        CACHE_TABLE_NAME:
+          Ref: CacheTable
+        CACHE_TTL_SECONDS:
+          Ref: CacheTtlSeconds
+        SYNC_QUOTA_TABLE_NAME:
+          Ref: SyncQuotaTable
+        SUPERVISOR_SYNC_LIMIT_PER_DAY:
+          Ref: SupervisorSyncLimitPerDay
+        OWNER_SYNC_LIMIT_PER_DAY:
+          Ref: OwnerSyncLimitPerDay
+        JWT_SECRET_SSM_PATH:
+          Ref: JwtSecretSsmPath
+        MEDIA_BUCKET_NAME:
+          Ref: MediaBucket
+        ANALYTICS_BUCKET_NAME:
+          Ref: AnalyticsBucket
+        ANALYTICS_PREFIX:
+          Ref: AnalyticsPrefix
+        PURGE_QUEUE_URL:
+          Ref: PurgeQueue
+        GLUE_DATABASE_NAME:
+          Fn::Sub: carwash_analytics_${EnterpriseSlug}_${Stage}
+        GLUE_JOBS_TABLE: carwash_jobs
+        ATHENA_WORKGROUP_NAME:
+          Ref: AthenaWorkGroup
+        ANALYTICS_EXPORT_SECRET:
+          Ref: AnalyticsExportSecret
+Resources:
+  OpsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName:
+        Fn::Sub: carwash-ops-${EnterpriseSlug}-${Stage}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeName: pk
+        AttributeType: S
+      - AttributeName: sk
+        AttributeType: S
+      - AttributeName: gsi1pk
+        AttributeType: S
+      - AttributeName: gsi1sk
+        AttributeType: S
+      - AttributeName: gsi2pk
+        AttributeType: S
+      - AttributeName: gsi2sk
+        AttributeType: S
+      KeySchema:
+      - AttributeName: pk
+        KeyType: HASH
+      - AttributeName: sk
+        KeyType: RANGE
+      GlobalSecondaryIndexes:
+      - IndexName: Gsi1CenterJobs
+        KeySchema:
+        - AttributeName: gsi1pk
+          KeyType: HASH
+        - AttributeName: gsi1sk
+          KeyType: RANGE
+        Projection:
+          ProjectionType: ALL
+      - IndexName: Gsi2VehicleImages
+        KeySchema:
+        - AttributeName: gsi2pk
+          KeyType: HASH
+        - AttributeName: gsi2sk
+          KeyType: RANGE
+        Projection:
+          ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      Tags:
+      - Key: carwash:enterprise-slug
+        Value:
+          Ref: EnterpriseSlug
+      - Key: carwash:stack-phase
+        Value: complete
+  CacheTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName:
+        Fn::Sub: carwash-cache-${EnterpriseSlug}-${Stage}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeName: cacheKey
+        AttributeType: S
+      KeySchema:
+      - AttributeName: cacheKey
+        KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      Tags:
+      - Key: carwash:enterprise-slug
+        Value:
+          Ref: EnterpriseSlug
+  SyncQuotaTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName:
+        Fn::Sub: carwash-sync-quota-${EnterpriseSlug}-${Stage}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeName: pk
+        AttributeType: S
+      - AttributeName: sk
+        AttributeType: S
+      KeySchema:
+      - AttributeName: pk
+        KeyType: HASH
+      - AttributeName: sk
+        KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      Tags:
+      - Key: carwash:enterprise-slug
+        Value:
+          Ref: EnterpriseSlug
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName:
+        Fn::Sub: carwash-media-${EnterpriseSlug}-${AWS::AccountId}-${Stage}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+        - ServerSideEncryptionByDefault:
+            SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+        - Id: transition-media-ia
+          Status: Enabled
+          Transitions:
+          - StorageClass: STANDARD_IA
+            TransitionInDays: 30
+      Tags:
+      - Key: carwash:enterprise-slug
+        Value:
+          Ref: EnterpriseSlug
+  AnalyticsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName:
+        Fn::Sub: carwash-analytics-${EnterpriseSlug}-${AWS::AccountId}-${Stage}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+        - ServerSideEncryptionByDefault:
+            SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+        - Id: expire-old-analytics
+          Status: Enabled
+          ExpirationInDays: 90
+          Prefix:
+            Fn::Sub: ${AnalyticsPrefix}/
+      Tags:
+      - Key: carwash:enterprise-slug
+        Value:
+          Ref: EnterpriseSlug
+  AthenaResultsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName:
+        Fn::Sub: carwash-athena-results-${EnterpriseSlug}-${AWS::AccountId}-${Stage}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+        - ServerSideEncryptionByDefault:
+            SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+        - Id: expire-athena-results
+          Status: Enabled
+          ExpirationInDays: 7
+      Tags:
+      - Key: carwash:enterprise-slug
+        Value:
+          Ref: EnterpriseSlug
+  PurgeQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: carwash-purge-${EnterpriseSlug}-${Stage}
+      MessageRetentionPeriod: 86400
+      VisibilityTimeout: 120
+      RedrivePolicy:
+        deadLetterTargetArn:
+          Fn::GetAtt:
+          - PurgeDeadLetterQueue
+          - Arn
+        maxReceiveCount: 3
+  PurgeDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: carwash-purge-dlq-${EnterpriseSlug}-${Stage}
+      MessageRetentionPeriod: 1209600
+  PurgeQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+      - Ref: PurgeQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: lambda.amazonaws.com
+          Action: sqs:SendMessage
+          Resource:
+            Fn::GetAtt:
+            - PurgeQueue
+            - Arn
+  GlueAnalyticsDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId:
+        Ref: AWS::AccountId
+      DatabaseInput:
+        Name:
+          Fn::Sub: carwash_analytics_${EnterpriseSlug}_${Stage}
+        Description: Athena catalog for nightly job exports
+  GlueJobsTable:
+    Type: AWS::Glue::Table
+    DependsOn: GlueAnalyticsDatabase
+    Properties:
+      CatalogId:
+        Ref: AWS::AccountId
+      DatabaseName:
+        Fn::Sub: carwash_analytics_${EnterpriseSlug}_${Stage}
+      TableInput:
+        Name: carwash_jobs
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+          compressionType: gzip
+          projection.enabled: 'true'
+          projection.dt.type: date
+          projection.dt.range: 2024-01-01,NOW
+          projection.dt.format: yyyy-MM-dd
+          projection.scope_id.type: enum
+          projection.scope_id.values:
+            Ref: EnterpriseId
+          storage.location.template:
+            Fn::Join:
+            - ''
+            - - s3://
+              - Ref: AnalyticsBucket
+              - /
+              - Ref: AnalyticsPrefix
+              - /scope_id=${scope_id}/jobs/dt=${dt}/
+        PartitionKeys:
+        - Name: scope_id
+          Type: string
+        - Name: dt
+          Type: string
+        StorageDescriptor:
+          Location:
+            Fn::Sub: s3://${AnalyticsBucket}/${AnalyticsPrefix}/
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+          Columns:
+          - Name: job_id
+            Type: string
+          - Name: enterprise_id
+            Type: string
+          - Name: center_id
+            Type: string
+          - Name: bay_id
+            Type: string
+          - Name: vehicle_id
+            Type: string
+          - Name: vehicle_type
+            Type: string
+          - Name: job_type
+            Type: string
+          - Name: status
+            Type: string
+          - Name: price
+            Type: double
+          - Name: amount_paid
+            Type: double
+          - Name: refunded_amount
+            Type: double
+          - Name: patron_id
+            Type: string
+          - Name: created_at
+            Type: string
+          - Name: started_at
+            Type: string
+          - Name: completed_at
+            Type: string
+          - Name: expected_delivery_at
+            Type: string
+  AthenaWorkGroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name:
+        Fn::Sub: carwash-${EnterpriseSlug}-${Stage}
+      Description: Per-client Athena workgroup with scan cap and result reuse
+      State: ENABLED
+      RecursiveDeleteOption: false
+      WorkGroupConfiguration:
+        BytesScannedCutoffPerQuery:
+          Ref: AthenaBytesScannedCutoffPerQuery
+        EnforceWorkGroupConfiguration: true
+        PublishCloudWatchMetricsEnabled: false
+        ResultConfiguration:
+          OutputLocation:
+            Fn::Sub: s3://${AthenaResultsBucket}/query-results/
+  TenantApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName:
+        Ref: Stage
+      Tags:
+        carwash:enterprise-slug:
+          Ref: EnterpriseSlug
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: carwash-api-${EnterpriseSlug}-${Stage}
+      CodeUri: ApiFunction
+      Handler: index.handler
+      Description: Tenant REST API (auth, CRUD, images, analytics)
+      Timeout: 29
+      MemorySize: 512
+      Policies:
+      - DynamoDBCrudPolicy:
+          TableName:
+            Ref: OpsTable
+      - DynamoDBCrudPolicy:
+          TableName:
+            Ref: CacheTable
+      - DynamoDBCrudPolicy:
+          TableName:
+            Ref: SyncQuotaTable
+      - S3CrudPolicy:
+          BucketName:
+            Ref: MediaBucket
+      - S3CrudPolicy:
+          BucketName:
+            Ref: AnalyticsBucket
+      - S3CrudPolicy:
+          BucketName:
+            Ref: AthenaResultsBucket
+      - SQSSendMessagePolicy:
+          QueueName:
+            Fn::GetAtt:
+            - PurgeQueue
+            - QueueName
+      - AthenaQueryPolicy:
+          WorkGroupName:
+            Ref: AthenaWorkGroup
+      - Statement:
+        - Effect: Allow
+          Action:
+          - ssm:GetParameter
+          - glue:GetDatabase
+          - glue:GetTable
+          Resource: '*'
+        - Effect: Allow
+          Action:
+          - kms:Decrypt
+          Resource: '*'
+      Events:
+        ApiRoot:
+          Type: HttpApi
+          Properties:
+            ApiId:
+              Ref: TenantApi
+            Path: /
+            Method: ANY
+        ApiProxy:
+          Type: HttpApi
+          Properties:
+            ApiId:
+              Ref: TenantApi
+            Path: /{proxy+}
+            Method: ANY
+    Metadata:
+      SamResourceId: ApiFunction
+  PurgeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: carwash-purge-${EnterpriseSlug}-${Stage}
+      CodeUri: PurgeFunction
+      Handler: index.handler
+      Description: Async retention purge worker (SQS)
+      Timeout: 120
+      MemorySize: 256
+      Policies:
+      - DynamoDBCrudPolicy:
+          TableName:
+            Ref: OpsTable
+      - S3CrudPolicy:
+          BucketName:
+            Ref: MediaBucket
+      Events:
+        PurgeQueueEvent:
+          Type: SQS
+          Properties:
+            Queue:
+              Fn::GetAtt:
+              - PurgeQueue
+              - Arn
+            BatchSize: 5
+    Metadata:
+      SamResourceId: PurgeFunction
+  AnalyticsExportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: carwash-analytics-export-${EnterpriseSlug}-${Stage}
+      CodeUri: AnalyticsExportFunction
+      Handler: index.handler
+      Description: Nightly jobs export to S3 for Athena (23:00 IST / 17:30 UTC)
+      Timeout: 120
+      MemorySize: 256
+      Policies:
+      - DynamoDBReadPolicy:
+          TableName:
+            Ref: OpsTable
+      - S3CrudPolicy:
+          BucketName:
+            Ref: AnalyticsBucket
+      Events:
+        NightlyExport:
+          Type: Schedule
+          Properties:
+            Schedule: cron(30 17 * * ? *)
+            Description: Export today's jobs to analytics bucket at 11 PM IST
+            Enabled: true
+    Metadata:
+      SamResourceId: AnalyticsExportFunction
+Outputs:
+  StackName:
+    Value:
+      Fn::Sub: carwash-${EnterpriseSlug}-${Stage}
+  TenantApiUrl:
+    Description: Set as apiBaseUrl in Discovery tenant registry (include stage path)
+    Value:
+      Fn::Sub: https://${TenantApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}
+  OpsTableName:
+    Value:
+      Ref: OpsTable
+  CacheTableName:
+    Value:
+      Ref: CacheTable
+  SyncQuotaTableName:
+    Value:
+      Ref: SyncQuotaTable
+  MediaBucketName:
+    Value:
+      Ref: MediaBucket
+  AnalyticsBucketName:
+    Value:
+      Ref: AnalyticsBucket
+  AthenaResultsBucketName:
+    Value:
+      Ref: AthenaResultsBucket
+  PurgeQueueUrl:
+    Value:
+      Ref: PurgeQueue
+  GlueDatabaseName:
+    Value:
+      Fn::Sub: carwash_analytics_${EnterpriseSlug}_${Stage}
+  GlueJobsTableName:
+    Value: carwash_jobs
+  AthenaWorkGroupName:
+    Value:
+      Ref: AthenaWorkGroup
+  EnterpriseSlug:
+    Value:
+      Ref: EnterpriseSlug
+  EnterpriseId:
+    Value:
+      Ref: EnterpriseId
+  CacheTtlSeconds:
+    Value:
+      Ref: CacheTtlSeconds
+  SupervisorSyncLimitPerDay:
+    Value:
+      Ref: SupervisorSyncLimitPerDay
+  OwnerSyncLimitPerDay:
+    Value:
+      Ref: OwnerSyncLimitPerDay

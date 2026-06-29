@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/di/session_controller.dart';
+import '../../core/config/install_mode.dart';
 import '../../core/theme/theme_state.dart';
 import '../../core/utils/storage_enforcer.dart';
 import '../widgets/glass_panel.dart';
@@ -282,6 +283,11 @@ class _BootstrapScreenState extends ConsumerState<BootstrapScreen> {
                     const SizedBox(height: 12),
                     SegmentedButton<ImageStorageType>(
                       segments: ImageStorageType.values
+                          .where(
+                            (type) =>
+                                InstallMode.allowLocalImageStorage ||
+                                type == ImageStorageType.cloud,
+                          )
                           .map(
                             (type) => ButtonSegment(
                               value: type,

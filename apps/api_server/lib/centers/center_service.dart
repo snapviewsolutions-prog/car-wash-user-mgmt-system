@@ -2,6 +2,8 @@ import 'package:postgres/postgres.dart';
 
 import '../auth/auth_context.dart';
 import '../db/database.dart';
+import '../jobs/job_types.dart';
+import 'service_price_lookup.dart';
 
 class CenterService {
   CenterService(this._connections);
@@ -224,6 +226,133 @@ class CenterService {
     return _mapBay(result.first.toColumnMap());
   }
 
+  Future<List<Map<String, dynamic>>> listServicePrices(
+    AuthContext auth,
+    String centerId,
+  ) async {
+    final center = await _findCenter(auth.enterpriseId, centerId);
+    if (center == null) {
+      throw CenterNotFoundException(centerId);
+    }
+
+    final result = await _db.execute(
+      Sql.named('''
+        SELECT vehicle_type, job_type, price
+        FROM center_service_prices
+        WHERE enterprise_id = @enterpriseId
+          AND center_id = @centerId
+        ORDER BY vehicle_type, job_type
+      '''),
+      parameters: {
+        'enterpriseId': auth.enterpriseId,
+        'centerId': centerId,
+      },
+    );
+
+    return result.map((row) => _mapServicePrice(row.toColumnMap())).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> replaceServicePrices({
+    required AuthContext auth,
+    required String centerId,
+    required List<Map<String, dynamic>> prices,
+  }) async {
+    final center = await _findCenter(auth.enterpriseId, centerId);
+    if (center == null) {
+      throw CenterNotFoundException(centerId);
+    }
+
+    for (final entry in prices) {
+      final vehicleType = entry['vehicleType'] as String?;
+      final jobType = entry['jobType'] as String?;
+      final price = entry['price'];
+
+      if (vehicleType == null ||
+          !ServicePriceLookup.isValidMatrixVehicleType(vehicleType)) {
+        throw CenterValidationException(
+          'vehicleType must be one of: '
+          '${ServicePriceLookup.matrixVehicleTypes.join(', ')}',
+        );
+      }
+      if (jobType == null || !JobTypes.isValid(jobType)) {
+        throw CenterValidationException(
+          'jobType must be one of: ${JobTypes.values.join(', ')}',
+        );
+      }
+      if (price != null && price is! num) {
+        throw CenterValidationException('price must be a number');
+      }
+      if (price != null && price < 0) {
+        throw CenterValidationException('price cannot be negative');
+      }
+    }
+
+    await _db.execute(
+      Sql.named('''
+        DELETE FROM center_service_prices
+        WHERE enterprise_id = @enterpriseId
+          AND center_id = @centerId
+      '''),
+      parameters: {
+        'enterpriseId': auth.enterpriseId,
+        'centerId': centerId,
+      },
+    );
+
+    for (final entry in prices) {
+      final price = entry['price'] as num?;
+      if (price == null) {
+        continue;
+      }
+
+      await _db.execute(
+        Sql.named('''
+          INSERT INTO center_service_prices (
+            enterprise_id, center_id, vehicle_type, job_type, price
+          )
+          VALUES (
+            @enterpriseId, @centerId, @vehicleType, @jobType, @price
+          )
+        '''),
+        parameters: {
+          'enterpriseId': auth.enterpriseId,
+          'centerId': centerId,
+          'vehicleType': entry['vehicleType'],
+          'jobType': entry['jobType'],
+          'price': price,
+        },
+      );
+    }
+
+    return listServicePrices(auth, centerId);
+  }
+
+  Future<num> lookupServicePrice({
+    required String enterpriseId,
+    required String centerId,
+    required String? vehicleType,
+    required String? jobType,
+  }) async {
+    final entries = await _db.execute(
+      Sql.named('''
+        SELECT vehicle_type, job_type, price
+        FROM center_service_prices
+        WHERE enterprise_id = @enterpriseId
+          AND center_id = @centerId
+      '''),
+      parameters: {
+        'enterpriseId': enterpriseId,
+        'centerId': centerId,
+      },
+    );
+
+    return ServicePriceLookup.priceFromEntries(
+      entries.map((row) => _mapServicePrice(row.toColumnMap())).toList(),
+      vehicleType: vehicleType,
+      jobType: jobType,
+    );
+  }
+
   Future<void> deleteBay(
     AuthContext auth,
     String centerId,
@@ -371,6 +500,22 @@ class CenterService {
       'isActive': row['is_active'],
     };
   }
+
+  Map<String, dynamic> _mapServicePrice(Map<String, dynamic> row) {
+    final price = row['price'];
+    return {
+      'vehicleType': row['vehicle_type'],
+      'jobType': row['job_type'],
+      if (price != null) 'price': _parsePrice(price),
+    };
+  }
+
+  num _parsePrice(dynamic value) {
+    if (value is num) {
+      return value;
+    }
+    return num.parse(value.toString());
+  }
 }
 
 class CenterNotFoundException implements Exception {
@@ -393,6 +538,12 @@ class CenterConflictException implements Exception {
 
 class BayConflictException implements Exception {
   BayConflictException(this.message);
+
+  final String message;
+}
+
+class CenterValidationException implements Exception {
+  CenterValidationException(this.message);
 
   final String message;
 }

@@ -9,6 +9,29 @@ Dart [Shelf](https://pub.dev/packages/shelf) API for the car wash platform.
 
 Copy `.env.example` values into `.env` before running.
 
+## Object storage
+
+| Mode | Config | Notes |
+|------|--------|-------|
+| **Local dev** | `STORAGE_BACKEND=local` + MinIO in Docker | No AWS account; Glacier class ignored |
+| **AWS prod** | `STORAGE_BACKEND=aws` + `S3_IMAGE_STORAGE_CLASS=GLACIER_IR` | Low-cost image tier |
+
+## Analytics export
+
+Nightly jobs/revenue export to `analytics/scope_id=…/jobs|revenue/dt=YYYY-MM-DD/*.jsonl.gz` (Athena-compatible NDJSON gzip):
+
+```powershell
+dart run bin/analytics_export.dart
+dart run bin/analytics_export.dart --date 2026-06-25
+```
+
+HTTP trigger (when `ANALYTICS_EXPORT_SCHEDULER_SECRET` is set):
+
+```http
+POST /analytics/export?date=2026-06-25
+X-Analytics-Export-Secret: <secret>
+```
+
 ## Run the server
 
 ```powershell
@@ -20,7 +43,7 @@ Health check: `GET http://localhost:8080/health`
 
 ## Retention purge (Phase 7)
 
-Job images are capped at **50 MB per vehicle** over a rolling **7-day** window. When a vehicle exceeds that limit, the oldest images in the window are removed (database row and blob).
+Per vehicle, only images from the **latest job** are kept. Within that job, images older than **7 days** are removed, and the rolling window is capped at **50 MB** (oldest images deleted first). Images from older jobs are always purged.
 
 ### Manual run (Windows dev)
 

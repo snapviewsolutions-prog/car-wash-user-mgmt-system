@@ -12,8 +12,40 @@ String formatPlateInput(String raw) {
 }
 
 bool isCompletePlate(String plate) {
-  return RegExp(r'^[A-Z]{2}-[0-9]{2}-[A-Z]{1,2}-[0-9]{1,4}$').hasMatch(plate) ||
-      normalizePlate(plate).length >= 6;
+  return RegExp(r'^[A-Z]{2}-[0-9]{2}-[A-Z]{1,2}-[0-9]{1,4}$').hasMatch(plate);
+}
+
+/// True when [raw] is likely a licence plate query rather than a person name.
+bool looksLikePlateQuery(String raw) {
+  if (raw.contains('-')) return true;
+  if (isCompletePlate(formatPlateInput(raw))) return true;
+  final compact = normalizePlate(raw);
+  return RegExp(r'^[A-Z]{2}\d').hasMatch(compact);
+}
+
+String normalizePhoneDigits(String raw) {
+  final digits = raw.replaceAll(RegExp(r'\D'), '');
+  if (digits.length > 10) {
+    return digits.substring(digits.length - 10);
+  }
+  return digits;
+}
+
+bool isCompletePhone(String raw) => normalizePhoneDigits(raw).length == 10;
+
+/// True when [raw] is likely a phone query rather than a person or plate.
+bool looksLikePhoneQuery(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) {
+    return false;
+  }
+  if (looksLikePlateQuery(trimmed)) {
+    return false;
+  }
+  if (!RegExp(r'^[\d\s+()-]+$').hasMatch(trimmed)) {
+    return false;
+  }
+  return normalizePhoneDigits(trimmed).isNotEmpty;
 }
 
 /// Formats a normalized plate for display (e.g. KL11BB8123 → KL-11-BB-8123).

@@ -15,10 +15,19 @@ import 'package:api_server/images/job_image_service.dart';
 import 'package:api_server/storage/minio_blob_storage.dart';
 import 'package:api_server/config/env.dart';
 import 'package:api_server/db/database.dart';
+import 'package:api_server/analytics/analytics_export_service.dart';
+import 'package:api_server/analytics/analytics_query_service.dart';
 import 'package:api_server/analytics/analytics_routes.dart';
 import 'package:api_server/analytics/analytics_service.dart';
+import 'package:api_server/patrons/patron_routes.dart';
+import 'package:api_server/patrons/patron_service.dart';
+import 'package:api_server/patrons/loyalty_service.dart';
+import 'package:api_server/discovery/discovery_routes.dart';
+import 'package:api_server/discovery/discovery_service.dart';
+import 'package:api_server/enterprise/enrollment_service.dart';
 import 'package:api_server/enterprise/enterprise_routes.dart';
 import 'package:api_server/enterprise/enterprise_service.dart';
+import 'package:api_server/license/license_service.dart';
 import 'package:api_server/http/json_response.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart';
@@ -36,12 +45,24 @@ Future<void> main(List<String> args) async {
     exit(1);
   }
 
-  final authService = AuthService(database.holder);
-  final enterpriseService = EnterpriseService(database.holder);
+  final licenseService = LicenseService(database.holder);
+  final authService = AuthService(database.holder, licenseService);
+  final enterpriseService = EnterpriseService(database.holder, licenseService);
+  final discoveryService = DiscoveryService(database.holder, licenseService);
+  final enrollmentService = EnrollmentService();
   final centerService = CenterService(database.holder);
   final userService = UserService(database.holder);
-  final vehicleService = VehicleService(database.holder);
-  final jobService = JobService(database.holder);
+  final analyticsService = AnalyticsService(database.holder);
+  final analyticsQueryService = AnalyticsQueryService(database.holder);
+  final analyticsExportService = AnalyticsExportService(database.holder);
+  final loyaltyService = LoyaltyService(database.holder);
+  final patronService = PatronService(database.holder, loyalty: loyaltyService);
+  final jobService = JobService(
+    database.holder,
+    loyalty: loyaltyService,
+    patrons: patronService,
+  );
+  final vehicleService = VehicleService(database.holder, patronService: patronService);
   final blobStorage = MinioBlobStorage.fromEnv();
   try {
     await blobStorage.ensureBucket();
@@ -57,11 +78,24 @@ Future<void> main(List<String> args) async {
     blobStorage,
     imageProcessing,
   );
-  final analyticsService = AnalyticsService(database.holder);
   final router = Router()
     ..get('/health', (Request request) => _healthHandler(database))
+    ..mount(
+      '/discovery',
+      createDiscoveryRouter(
+        discoveryService: discoveryService,
+        enrollmentService: enrollmentService,
+      ).call,
+    )
     ..mount('/auth', createAuthRouter(authService).call)
-    ..mount('/enterprise', createEnterpriseRouter(enterpriseService).call)
+    ..mount(
+      '/enterprise',
+      createEnterpriseRouter(
+        enterpriseService: enterpriseService,
+        enrollmentService: enrollmentService,
+        authService: authService,
+      ).call,
+    )
     ..mount(
       '/centers',
       createCenterRouter(
@@ -96,6 +130,15 @@ Future<void> main(List<String> args) async {
       '/analytics',
       createAnalyticsRouter(
         analyticsService: analyticsService,
+        analyticsQueryService: analyticsQueryService,
+        analyticsExportService: analyticsExportService,
+        authService: authService,
+      ).call,
+    )
+    ..mount(
+      '/patrons',
+      createPatronRouter(
+        patronService: patronService,
         authService: authService,
       ).call,
     );

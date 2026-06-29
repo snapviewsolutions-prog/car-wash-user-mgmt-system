@@ -1,45 +1,55 @@
 # Deploying Car Wash Platform on AWS (SnapView account)
 
-Object storage for wash images uses **Amazon S3 only** (`StorageProvider` → `S3StorageProvider`). Automated tests (`NODE_ENV=test`) use **in-memory** storage; they do **not** require AWS credentials.
+Current stack: **Flutter mobile** (`apps/flutter_app`), **Discovery SAM** (`infra/discovery`), **per-client serverless SAM** (`infra/serverless/`). Legacy: **Dart API** (`apps/api_server`) on Docker VM.
 
-Persistent **relational domain data remains in-memory** in the repo today (`InMemoryDb`). Migrating repositories to RDS/DynamoDB or fact-style analytics is tracked in **`docs/CARWASH_SNAPVIEW_IMPLEMENTATION_PLAN.md`**.
+## Target architecture (serverless)
 
-## Environment variables (`packages/api`)
+1. **Discovery** — SAM Lambda + DynamoDB in **platform** account ([`installation/production-sam-deployment.md`](installation/production-sam-deployment.md) Part 1).
+2. **Client API** — **One SAM stack per client** in the client AWS account ([`serverless/README.md`](serverless/README.md)).
+3. **DynamoDB** — Operational data, 30-min query cache, daily Athena sync quotas.
+4. **S3** — Media (presigned uploads, Phase 3+) and analytics JSONL.gz exports.
+5. **Glue + Athena** — Analytics from day one (partition projection in SAM template).
+
+Legacy VM path: Docker Compose per tenant ([`installation/production-sam-deployment.md`](installation/production-sam-deployment.md) Part 2) until migration Phase 5.
+
+## Environment variables
+
+### Serverless client stack (`infra/serverless/`)
+
+Configured via SAM parameters and Lambda env (Phase 1+). Key values:
+
+| Setting | Source |
+|---------|--------|
+| JWT secret | SSM `/carwash/discovery/jwt-secret` (same as Discovery) |
+| Ops / cache / quota tables | CloudFormation outputs |
+| Media / analytics buckets | CloudFormation outputs |
+| Athena workgroup | CloudFormation outputs |
+| Cache TTL | 1800 s (30 min) |
+| Sync limits | Supervisor 20/day, Owner 30/day |
+
+### Legacy Dart API (`apps/api_server`)
 
 | Variable | When | Notes |
 |----------|------|-------|
-| `AWS_REGION` | `NODE_ENV` ≠ `test` | e.g. `ap-south-1`. |
-| `AWS_S3_BUCKET` | `NODE_ENV` ≠ `test` | Private bucket for wash images. Prefer a dedicated bucket per environment. |
-| `AWS_S3_KEY_PREFIX` | Optional | Namespace keys per env/tenant (no leading `/`). Mirrors SnapView “prefix taxonomy” patterns. |
-| *(none)* | — | AI jobs run **in-process** in the API (no Redis). For multi-instance prod later, consider SQS. |
-| `AWS_ENDPOINT_URL` | Optional | LocalStack-compatible endpoint for local harnesses. |
+| `AWS_REGION` | `STORAGE_BACKEND=aws` | e.g. `eu-north-1` |
+| `S3_BUCKET` | `STORAGE_BACKEND=aws` | Private bucket for wash images |
+| `S3_ANALYTICS_PREFIX` | Optional | Prefix for JSONL analytics exports |
+| `JWT_SECRET` | Production | Must match Discovery SSM `/carwash/discovery/jwt-secret` for QR enrollment |
 
-On **ECS, EKS, App Runner, or Lambda**, attach an IAM role (no static keys when avoidable):
+Local dev uses MinIO from `infra/docker/docker-compose.dev.yml` (`STORAGE_BACKEND=local`).
 
-- `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`, `s3:PutObjectTagging`, `s3:GetObjectTagging`
-- Scoped to `arn:aws:s3:::YOUR_BUCKET_NAME/*`.
-
-### SnapView-style bucket layout (recommended)
-
-Reuse the **single-bucket + prefixes** mindset from **`D:\Github\snapview\core-platform\aws-sam\template.yaml`**, e.g.:
+### Bucket layout (analytics exports)
 
 ```
-s3://<customer-or-env-bucket>/
-  carwash/outlets/<outlet_id>/washes/<wash_id>/...
-  carwash/config/...            # optional future tenant config overlays
+s3://carwash-analytics-{slug}-{account}-{stage}/
+  analytics/scope_id={enterpriseId}/jobs/dt=YYYY-MM-DD/part-*.jsonl.gz
 ```
 
-## Rough architecture
-
-1. **API** — Docker on **EC2 t4g.micro** (see [`installation/ec2-api-deployment.md`](installation/ec2-api-deployment.md)) or, alternatively, App Runner / ECS Fargate in a VPC.  
-2. **S3** — Private bucket; SSE-S3 or KMS as required by SnapView policy.  
-3. **AI jobs** — Run in-process in the API container (no Redis). Scale-out later via SQS if needed.  
-4. **Secrets** — Secrets Manager / SSM for JWT signing material and third-party API keys.
+Media keys (Phase 3+): `{enterpriseId}/jobs/{jobId}/{imageId}`.
 
 ## Frontend / mobile
 
-- **Web** — Static hosting (S3 + CloudFront); set `VITE_API_BASE` to the HTTPS API.  
-- **Mobile (Expo)** — Point `EXPO_PUBLIC_API_URL` at the API base URL.
+- **Mobile (Flutter)** — Production APK with `DISCOVERY_BASE_URL` only; tenant `apiBaseUrl` resolved at install time (points to client `TenantApiUrl`).
+- **Web** — Future / separate; API base URL from deployment config.
 
-For parity with **`D:\Github\snapview\ui-mobile`**, long term you may align on **Flutter + `HttpBackendGateway`-style layering** or keep Expo but mirror the **domain / data / presentation** test layouts from that repo.
-
+See [`serverless/README.md`](serverless/README.md) for migration phases and [`CARWASH_SNAPVIEW_IMPLEMENTATION_PLAN.md`](CARWASH_SNAPVIEW_IMPLEMENTATION_PLAN.md) for long-term SnapView alignment.

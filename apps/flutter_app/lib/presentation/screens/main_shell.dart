@@ -4,24 +4,33 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/di/providers.dart';
 import '../../core/di/session_controller.dart';
+import '../widgets/subscription_banner.dart';
 import '../../domain/entities/user.dart';
+import '../../domain/entities/analytics.dart';
 
 class MainShell extends ConsumerWidget {
   const MainShell({required this.child, super.key});
 
   final Widget child;
 
-  List<_NavItem> _itemsForRole(UserRole role) {
+  List<_NavItem> _itemsForRole(UserRole role, AnalyticsSettings? settings) {
     return [
       const _NavItem('/jobs', 'Jobs', Icons.work_outline, Icons.work),
       if (role.canViewBays)
         const _NavItem('/bays', 'Bays', Icons.garage_outlined, Icons.garage),
-      if (role.canViewAnalytics)
+      if (role.canViewAnalytics(settings))
         const _NavItem(
           '/analytics',
           'Analytics',
           Icons.insights_outlined,
           Icons.insights,
+        ),
+      if (role.canViewCustomers)
+        const _NavItem(
+          '/customers',
+          'Customers',
+          Icons.people_outline,
+          Icons.people,
         ),
       if (role.canManageUsers)
         const _NavItem(
@@ -47,7 +56,11 @@ class MainShell extends ConsumerWidget {
     final user = ref.watch(currentUserProvider);
     final location = GoRouterState.of(context).matchedLocation;
     final role = user?.role;
-    final items = role == null ? const <_NavItem>[] : _itemsForRole(role);
+    final analyticsSettings =
+        ref.watch(sessionControllerProvider).bootstrap?.analyticsSettings;
+    final items = role == null ? const <_NavItem>[] : _itemsForRole(role, analyticsSettings);
+
+    final subscription = ref.watch(sessionControllerProvider).subscription;
 
     return Scaffold(
       appBar: AppBar(
@@ -65,7 +78,12 @@ class MainShell extends ConsumerWidget {
           ),
         ],
       ),
-      body: child,
+      body: Column(
+        children: [
+          if (subscription != null) SubscriptionBanner(subscription: subscription),
+          Expanded(child: child),
+        ],
+      ),
       bottomNavigationBar: items.length < 2
           ? null
           : NavigationBar(

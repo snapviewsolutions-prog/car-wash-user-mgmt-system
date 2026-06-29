@@ -29,6 +29,8 @@ class Job {
     this.queuePosition,
     this.isImmediate,
     this.deadlineWarning = false,
+    this.loyaltyTier,
+    this.ownerPhone,
   });
 
   final String jobId;
@@ -58,12 +60,19 @@ class Job {
   final int? queuePosition;
   final bool? isImmediate;
   final bool deadlineWarning;
+  final String? loyaltyTier;
+  final String? ownerPhone;
 
   bool get isCompleted => status == 'Completed';
 
   bool get isCancelled => status == 'Cancelled';
 
+  bool get isAwaitingPayment => status == 'AwaitingPayment';
+
   bool get isActive => !isCompleted && !isCancelled;
+
+  bool get isInLiveQueue =>
+      isWaitingInQueue || isInProgress || isAwaitingPayment;
 
   bool get isWaitingInQueue => status == 'Queued' || status == 'Pending';
 
@@ -123,6 +132,8 @@ class Job {
       queuePosition: json['queuePosition'] as int?,
       isImmediate: json['isImmediate'] as bool?,
       deadlineWarning: json['deadlineWarning'] as bool? ?? false,
+      loyaltyTier: json['loyaltyTier'] as String?,
+      ownerPhone: json['ownerPhone'] as String?,
     );
   }
 }

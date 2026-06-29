@@ -7,15 +7,14 @@ import 'package:flutter_app/main.dart' as app;
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('bootstrap, login, and create job against live API', (tester) async {
+  testWidgets('activation, login, and create job against live API', (tester) async {
     await app.bootstrapApp();
     await tester.pumpAndSettle(const Duration(seconds: 15));
 
-    expect(find.text('Enterprise Setup'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('bootstrap_continue')));
-    await tester.pumpAndSettle(const Duration(seconds: 15));
+    expect(find.text('FIRST-TIME ACTIVATION'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('install_continue')));
+    await tester.pumpAndSettle(const Duration(seconds: 20));
 
-    // Router redirects needsLogin straight to /login (skips bootstrap result).
     expect(find.text('Sign In'), findsOneWidget);
     await tester.tap(find.byKey(const Key('login_submit')));
     await tester.pumpAndSettle(const Duration(seconds: 15));

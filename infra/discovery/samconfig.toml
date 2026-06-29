@@ -1,18 +1,14 @@
 version = 0.1
 
 [default.deploy.parameters]
-stack_name = "carwash-discovery"
+stack_name = "carwash-discovery-prod"
 resolve_s3 = true
-s3_prefix = "carwash-discovery"
-capabilities = "CAPABILITY_IAM"
-parameter_overrides = "StageName=\"prod\" CorsAllowOrigin=\"*\""
+s3_prefix = "carwash-discovery-prod"
 confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
 disable_rollback = true
+parameter_overrides = "Stage=\"prod\" JwtSecret=\"/carwash/discovery/jwt-secret\""
 image_repositories = []
 
-[default.build.parameters]
-cached = true
-parallel = true
-
 [default.global.parameters]
-region = "eu-north-1"
+region = "ap-south-2"

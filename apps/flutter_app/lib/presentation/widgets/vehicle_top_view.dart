@@ -29,6 +29,7 @@ class VehicleTopView extends StatelessWidget {
     required this.onSegmentTap,
     this.activeSegment,
     this.busy = false,
+    this.segmentThumbnails,
     super.key,
   });
 
@@ -36,6 +37,7 @@ class VehicleTopView extends StatelessWidget {
   final VehicleExteriorSegment? activeSegment;
   final SegmentTapCallback onSegmentTap;
   final bool busy;
+  final Map<VehicleExteriorSegment, Widget>? segmentThumbnails;
 
   static const _markerSize = 38.0;
 
@@ -111,6 +113,7 @@ class VehicleTopView extends StatelessWidget {
                               label: segment.label,
                               captured: captured.contains(segment),
                               active: activeSegment == segment,
+                              thumbnail: segmentThumbnails?[segment],
                               onTap: busy ? null : () => onSegmentTap(segment),
                             ),
                           );
@@ -179,6 +182,7 @@ class _SegmentMarker extends StatelessWidget {
     required this.captured,
     required this.active,
     required this.onTap,
+    this.thumbnail,
   });
 
   final int number;
@@ -186,6 +190,7 @@ class _SegmentMarker extends StatelessWidget {
   final bool captured;
   final bool active;
   final VoidCallback? onTap;
+  final Widget? thumbnail;
 
   @override
   Widget build(BuildContext context) {
@@ -235,16 +240,18 @@ class _SegmentMarker extends StatelessWidget {
                 ],
               ),
               alignment: Alignment.center,
-              child: captured
-                  ? Icon(Icons.check, size: 18, color: AppColors.textPrimary)
-                  : Text(
-                      '$number',
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15,
-                      ),
-                    ),
+              child: thumbnail != null
+                  ? ClipOval(child: SizedBox.expand(child: thumbnail))
+                  : captured
+                      ? Icon(Icons.check, size: 18, color: AppColors.textPrimary)
+                      : Text(
+                          '$number',
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
             ),
           ),
         ),
@@ -260,6 +267,7 @@ class VehicleInteriorCaptureRow extends StatelessWidget {
     required this.onSlotTap,
     this.activeSlot,
     this.busy = false,
+    this.slotThumbnails,
     super.key,
   });
 
@@ -267,6 +275,7 @@ class VehicleInteriorCaptureRow extends StatelessWidget {
   final VehicleInteriorSlot? activeSlot;
   final void Function(VehicleInteriorSlot slot) onSlotTap;
   final bool busy;
+  final Map<VehicleInteriorSlot, Widget>? slotThumbnails;
 
   @override
   Widget build(BuildContext context) {
@@ -295,6 +304,7 @@ class VehicleInteriorCaptureRow extends StatelessWidget {
                 slot: slot,
                 captured: done,
                 active: active,
+                thumbnail: slotThumbnails?[slot],
                 onTap: busy ? null : () => onSlotTap(slot),
               );
             }).toList(),
@@ -311,12 +321,14 @@ class _InteriorSlotButton extends StatelessWidget {
     required this.captured,
     required this.active,
     required this.onTap,
+    this.thumbnail,
   });
 
   final VehicleInteriorSlot slot;
   final bool captured;
   final bool active;
   final VoidCallback? onTap;
+  final Widget? thumbnail;
 
   @override
   Widget build(BuildContext context) {
@@ -347,10 +359,20 @@ class _InteriorSlotButton extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                captured ? Icons.check_circle : Icons.camera_alt_outlined,
-                color: captured ? AppColors.success : AppColors.primary,
-              ),
+              if (thumbnail != null)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 56,
+                    height: 56,
+                    child: thumbnail,
+                  ),
+                )
+              else
+                Icon(
+                  captured ? Icons.check_circle : Icons.camera_alt_outlined,
+                  color: captured ? AppColors.success : AppColors.primary,
+                ),
               const SizedBox(height: 6),
               Text(
                 slot.label,

@@ -1,22 +1,11 @@
 #!/usr/bin/env bash
-# Seed a tenant row into TenantRegistry (after deploy).
-# Usage: ./scripts/seed-tenant.sh <table-name> [tenant-json-file]
+# Seed one enterprise row into the Discovery DynamoDB registry.
+# Usage: ./scripts/seed-tenant.sh <table-name> [item-json-path]
 set -euo pipefail
 
-TABLE="${1:?Table name required}"
-FILE="${2:-scripts/sample-tenant.json}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TABLE="${1:?Usage: $0 <table-name> [item-json-path]}"
+ITEM="${2:-$ROOT/sample-tenant.json}"
 
-aws dynamodb put-item \
-  --table-name "$TABLE" \
-  --item "$(jq -c '
-    {
-      tenantCode: { S: .tenantCode },
-      apiBaseUrl: { S: .apiBaseUrl },
-      cognitoUserPoolId: { S: .cognitoUserPoolId },
-      cognitoClientId: { S: .cognitoClientId },
-      cognitoRegion: { S: .cognitoRegion },
-      status: { S: .status }
-    }
-  ' "$FILE")"
-
-echo "Seeded $(jq -r .tenantCode "$FILE") into $TABLE"
+aws dynamodb put-item --table-name "$TABLE" --item "file://${ITEM}"
+echo "Seeded $(basename "$ITEM") into $TABLE"
